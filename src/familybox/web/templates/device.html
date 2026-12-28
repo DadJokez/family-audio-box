@@ -42,10 +42,11 @@
   <div class="card-head"><div><span class="u-eyebrow">Development hardware</span><h2>Simulate the box</h2></div></div>
   <p>These controls exist only while <code>FAMILYBOX_DEV_ENDPOINTS=true</code>.</p>
   <form class="dev-controls" data-dev-nfc>
-    <label class="field"><span>NFC UID</span><input type="text" name="uid" value="04:A1:B2:C3:D4:E5:80"></label>
+    <label class="field"><span>NFC UID</span><input type="text" name="uid" required maxlength="64" value="04:A1:B2:C3:D4:E5:80"></label>
     <button class="button button--primary" type="submit">Place tag</button>
     <button class="button button--outline" type="button" data-dev-remove>Remove tag</button>
   </form>
+  <p class="callout callout--error" role="alert" data-tag-error hidden></p>
 </section>
 {% endif %}
 {% endblock %}

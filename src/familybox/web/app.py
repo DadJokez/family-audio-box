@@ -10,7 +10,7 @@ import time
 from collections.abc import Callable
 from contextlib import AbstractAsyncContextManager
 from pathlib import Path
-from typing import Annotated, Any, Protocol
+from typing import Annotated, Any, Literal, Protocol
 from urllib.parse import quote
 from uuid import uuid4
 
@@ -26,6 +26,7 @@ from familybox.content.local import (
     SUPPORTED_AUDIO_EXTENSIONS,
     LocalContentError,
     LocalContentProvider,
+    natural_key,
 )
 from familybox.diagnostics import computer_model
 from familybox.domain.models import ContentTrack, Device
@@ -142,6 +143,7 @@ def create_web_app(*, lifespan: Lifespan | None = None) -> FastAPI:
                 sources: list[Path] = []
                 for index, upload in enumerate(audio_files):
                     sources.append(await _save_audio_upload(upload, staging / str(index)))
+                sources.sort(key=lambda source: natural_key(source.name))
                 artwork_path = (
                     await _save_artwork_upload(artwork, staging / "artwork")
                     if artwork is not None and artwork.filename
@@ -226,6 +228,9 @@ def create_web_app(*, lifespan: Lifespan | None = None) -> FastAPI:
     @app.post("/library/{content_id}/delete")
     async def delete_content(request: Request, content_id: str) -> RedirectResponse:
         runtime = _runtime(request)
+        reader = runtime.nfc_reader
+        visible_uid = reader.read_uid() if _virtual_reader(runtime) else None
+        visible = runtime.database.resolve_tag(visible_uid) if visible_uid else None
         if runtime.playback.current_content_id == content_id:
             await asyncio.to_thread(runtime.playback.stop)
         try:
@@ -234,6 +239,10 @@ def create_web_app(*, lifespan: Lifespan | None = None) -> FastAPI:
             return _error_redirect(f"/library/{content_id}", exc)
         if not deleted:
             raise HTTPException(status_code=404, detail="Content not found")
+        if visible and visible.id == content_id and reader.read_uid() == visible_uid:
+            remove = getattr(reader, "remove_tag", None)
+            if callable(remove):
+                remove()
         return RedirectResponse("/library?notice=deleted", status_code=303)
 
     @app.get("/artwork/{content_id}", response_class=FileResponse)
@@ -350,6 +359,7 @@ def create_web_app(*, lifespan: Lifespan | None = None) -> FastAPI:
     async def fake_nfc_present(
         request: Request,
         uid: Annotated[str, Form(min_length=2, max_length=64)],
+        action: Annotated[Literal["play", "pause"] | None, Form()] = None,
     ) -> dict[str, str]:
         runtime = _runtime(request)
         _require_dev_hardware(runtime)
@@ -357,9 +367,24 @@ def create_web_app(*, lifespan: Lifespan | None = None) -> FastAPI:
         if not callable(place_tag):
             raise HTTPException(status_code=409, detail="NFC reader is not simulated")
         try:
+            # The browser's highlighted card can be stale when another tab has
+            # switched stories. Only control the story that is actually present.
+            content = runtime.database.resolve_tag(uid) if action else None
+            if action and not content:
+                raise HTTPException(status_code=409, detail="Card is no longer assigned")
             normalized = place_tag(uid)
         except ValueError as exc:
             raise HTTPException(status_code=422, detail=str(exc)) from exc
+        if action and content:
+            if (
+                runtime.player.detected_uid == normalized
+                and runtime.playback.current_content_id == content.id
+            ):
+                control = runtime.playback.pause if action == "pause" else runtime.playback.resume
+                await asyncio.to_thread(control)
+            else:
+                action = "play"
+            return {"uid": str(normalized), "action": action}
         return {"uid": str(normalized)}
 
     @app.post("/api/dev/nfc/remove", response_class=JSONResponse)
@@ -426,7 +451,7 @@ async def _playback_view(runtime: FamilyBoxRuntimeView) -> dict[str, Any]:
         state_label = "Finished" if status.completed else "Paused" if status.paused else "Playing"
     return {
         "content_id": status.content_id,
-        "title": status.title,
+        "title": content.title if content else None,
         "track_title": track.title if track else None,
         "track_number": status.track_index + 1 if content else None,
         "track_count": status.track_count,

@@ -6,7 +6,7 @@
   </header>
   <div class="story-cards">
     {% for card in cards %}
-    <button type="button" class="story-card library-card" data-card="{{ card.uid }}"
+    <button type="button" class="story-card library-card" data-card="{{ card.uid }}" data-content-id="{{ card.content_id }}"
             aria-pressed="{{ 'true' if nfc.uid == card.uid else 'false' }}">
       <span class="story-picture">
         {% if card.has_artwork %}

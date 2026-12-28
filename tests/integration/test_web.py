@@ -71,6 +71,20 @@ def test_pages_health_and_local_import(settings: Settings) -> None:
         assert (settings.media_dir / content_id / "002.m4b").is_file()
 
 
+def test_web_upload_uses_numeric_filename_order(settings: Settings) -> None:
+    with TestClient(create_app(settings)) as client:
+        detail = client.post(
+            "/library/import",
+            data={"title": "Numbered chapters"},
+            files=[
+                ("audio_files", ("10 End.mp3", b"end", "audio/mpeg")),
+                ("audio_files", ("2 Start.m4b", b"start", "audio/mp4")),
+            ],
+        )
+        assert detail.status_code == 200
+        assert detail.text.index("2 Start") < detail.text.index("10 End")
+
+
 def test_live_uid_clears_on_removal_and_returns_on_rescan(settings: Settings) -> None:
     uid = "04A1B2C3"
     with TestClient(create_app(settings)) as client:
@@ -279,6 +293,31 @@ def test_virtual_cards_follow_library_assignments(settings: Settings) -> None:
         _wait_for(lambda: client.get("/api/status").json()["playback"]["paused"])
         client.post(f"/tags/{uid}/delete")
         assert "data-card=" not in client.get("/now-playing").text
+
+
+def test_card_actions_are_bound_to_the_selected_story(settings: Settings) -> None:
+    with TestClient(create_app(settings)) as client:
+        runtime: FamilyBoxRuntime = client.app.state.runtime
+        a, b = _import_story(client, "Moon"), _import_story(client, "Train")
+        runtime.database.assign_tag("0401", a)
+        runtime.database.assign_tag("0402", b)
+        client.post("/api/dev/nfc", data={"uid": "0402"})
+        _wait_for(lambda: runtime.playback.current_content_id == b)
+        # An old tab may still show Moon as playing. It must never pause Train.
+        pause = {"uid": "0401", "action": "pause"}
+        assert client.post("/api/dev/nfc", data=pause).json()["action"] == "play"
+        _wait_for(lambda: runtime.playback.current_content_id == a)
+        assert client.post("/api/dev/nfc", data=pause).json()["action"] == "pause"
+        assert runtime.playback.status().paused
+        assert client.post("/api/dev/nfc", data={**pause, "uid": "0101"}).status_code == 409
+        assert runtime.nfc_reader.read_uid() == "0401"
+        client.post(f"/library/{a}/edit", data={"title": "New Moon"})
+        assert client.get("/api/status").json()["playback"]["title"] == "New Moon"
+        client.post(f"/library/{b}/delete")
+        assert runtime.nfc_reader.read_uid() == "0401"
+        client.post(f"/library/{a}/delete")
+        _wait_for(lambda: runtime.player.detected_uid is None)
+        assert runtime.playback.current_content_id is None
 
 
 def test_dev_hardware_endpoints_are_hidden_when_disabled(settings: Settings) -> None:
