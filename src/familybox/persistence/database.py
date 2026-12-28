@@ -136,11 +136,10 @@ class Database:
             connection.execute("BEGIN IMMEDIATE")
             try:
                 yield connection
+                connection.commit()
             except BaseException:
                 connection.rollback()
                 raise
-            else:
-                connection.commit()
 
     def save_child(self, child: Child) -> Child:
         with self.transaction() as connection:
@@ -209,27 +208,49 @@ class Database:
         return [_device_from_row(row) for row in rows]
 
     def add_content(self, content: Content, tracks: Sequence[ContentTrack] = ()) -> Content:
-        _validate_tracks(content.id, tracks)
-        with self.transaction() as connection:
-            connection.execute(
-                """
-                INSERT INTO content(
-                    id, title, content_type, provider, provider_reference,
-                    local_path, artwork_path, metadata_json, created_at
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
-                """,
-                _content_values(content),
-            )
-            connection.executemany(
-                """
-                INSERT INTO content_tracks(
-                    id, content_id, track_index, title, local_path,
-                    provider_reference, duration_seconds, metadata_json
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
-                """,
-                [_track_values(track) for track in tracks],
-            )
+        self.add_library([(content, tracks)])
         return content
+
+    def add_library(
+        self,
+        stories: Sequence[tuple[Content, Sequence[ContentTrack]]],
+        tags: Sequence[Tag] = (),
+    ) -> int:
+        """Save a batch atomically, keeping every existing card assignment."""
+        with self.transaction() as connection:
+            for content, tracks in stories:
+                _validate_tracks(content.id, tracks)
+                connection.execute(
+                    """
+                    INSERT INTO content(
+                        id, title, content_type, provider, provider_reference,
+                        local_path, artwork_path, metadata_json, created_at
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    """,
+                    _content_values(content),
+                )
+                connection.executemany(
+                    """
+                    INSERT INTO content_tracks(
+                        id, content_id, track_index, title, local_path,
+                        provider_reference, duration_seconds, metadata_json
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+                    """,
+                    [_track_values(track) for track in tracks],
+                )
+            added = 0
+            for tag in tags:
+                cursor = connection.execute(
+                    """
+                    INSERT INTO tags(uid, content_id, name, created_at)
+                    VALUES (?, ?, ?, ?) ON CONFLICT(uid) DO NOTHING
+                    """,
+                    (tag.uid, tag.content_id, tag.name, _to_db_datetime(tag.created_at)),
+                )
+                if cursor.rowcount:
+                    connection.execute("DELETE FROM unknown_tags WHERE uid = ?", (tag.uid,))
+                    added += 1
+        return added
 
     def update_content(self, content: Content) -> Content:
         with self.transaction() as connection:

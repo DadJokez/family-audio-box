@@ -3,11 +3,13 @@
 from __future__ import annotations
 
 import asyncio
+import os
 import shutil
 import socket
+import sqlite3
 import tempfile
 import time
-from collections.abc import Callable
+from collections.abc import Awaitable, Callable
 from contextlib import AbstractAsyncContextManager
 from pathlib import Path
 from typing import Annotated, Any, Literal, Protocol
@@ -15,12 +17,21 @@ from urllib.parse import quote
 from uuid import uuid4
 
 from fastapi import FastAPI, File, Form, HTTPException, Request, UploadFile
-from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, RedirectResponse
+from fastapi.responses import (
+    FileResponse,
+    HTMLResponse,
+    JSONResponse,
+    RedirectResponse,
+    Response,
+    StreamingResponse,
+)
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
+from starlette.background import BackgroundTask
 
 from familybox import __version__
 from familybox.config import Settings
+from familybox.content.archive import BackupError, export_library, restore_library
 from familybox.content.local import (
     SUPPORTED_ARTWORK_EXTENSIONS,
     SUPPORTED_AUDIO_EXTENSIONS,
@@ -96,6 +107,28 @@ def create_web_app(*, lifespan: Lifespan | None = None) -> FastAPI:
     )
     app.mount("/static", StaticFiles(directory=_WEB_ROOT / "static"), name="static")
     templates = Jinja2Templates(directory=_WEB_ROOT / "templates")
+    transfer_lock = asyncio.Lock()
+
+    @app.middleware("http")
+    async def protect_writes(
+        request: Request, call_next: Callable[[Request], Awaitable[Response]]
+    ) -> Response:
+        # Keep another website from setting a PIN or importing files through
+        # the browser of someone on this home network. Allow native clients.
+        if request.method == "POST":
+            origin = request.headers.get("origin")
+            if origin and origin != f"{request.url.scheme}://{request.url.netloc}":
+                return JSONResponse({"detail": "Open FamilyBox directly."}, status_code=403)
+        if request.url.path == "/library/restore" and request.method == "POST":
+            size = request.headers.get("content-length", "")
+            if not size.isdecimal() or len(size) > 18:
+                return _error_redirect("/library", BackupError("Choose a FamilyBox ZIP file."))
+            free = shutil.disk_usage(tempfile.gettempdir()).free
+            if int(size) + 16 * 1024 * 1024 > free:
+                return _error_redirect(
+                    "/library", BackupError("Not enough space to upload this ZIP.")
+                )
+        return await call_next(request)
 
     @app.get("/", include_in_schema=False)
     async def root() -> RedirectResponse:
@@ -162,6 +195,65 @@ def create_web_app(*, lifespan: Lifespan | None = None) -> FastAPI:
             return _error_redirect("/library", exc)
         return RedirectResponse(
             f"/library/{content.id}?notice=imported",
+            status_code=303,
+        )
+
+    @app.get("/library/backup", response_model=None)
+    async def backup(request: Request, content_id: str | None = None) -> Response:
+        runtime = _runtime(request)
+        try:
+            async with transfer_lock:
+                output = await asyncio.to_thread(
+                    export_library,
+                    runtime.database,
+                    runtime.settings.media_dir,
+                    runtime.settings.cache_dir,
+                    content_id=content_id,
+                )
+        except BackupError as exc:
+            return _error_redirect("/library", exc)
+        except (ValueError, OSError):
+            return _error_redirect(
+                "/library",
+                BackupError("Could not read all story files. Check the library and free space."),
+            )
+        filename = "FamilyBox-story.zip" if content_id else "FamilyBox-library.zip"
+        return StreamingResponse(
+            iter(lambda: output.read(1024 * 1024), b""),
+            media_type="application/zip",
+            headers={
+                "Content-Disposition": f'attachment; filename="{filename}"',
+                "Content-Length": str(os.fstat(output.fileno()).st_size),
+                "Cache-Control": "no-store",
+            },
+            background=BackgroundTask(output.close),
+        )
+
+    @app.post("/library/restore")
+    async def restore(
+        request: Request,
+        backup: Annotated[UploadFile, File()],
+        include_cards: Annotated[bool, Form()] = False,
+    ) -> RedirectResponse:
+        runtime = _runtime(request)
+        try:
+            async with transfer_lock:
+                result = await asyncio.to_thread(
+                    restore_library,
+                    runtime.database,
+                    runtime.settings.media_dir,
+                    backup.file,
+                    include_cards=include_cards,
+                )
+        except BackupError as exc:
+            return _error_redirect("/library", exc)
+        except (OSError, sqlite3.Error):
+            return _error_redirect(
+                "/library",
+                BackupError("Could not save the backup. Check free space and try again."),
+            )
+        return RedirectResponse(
+            f"/library?notice=restored&added={result.added}&skipped={result.skipped}&cards={result.cards}",
             status_code=303,
         )
 
@@ -728,6 +820,16 @@ def _local_ip_address(hostname: str) -> str:
 
 def _flash(request: Request) -> dict[str, str] | None:
     notice = request.query_params.get("notice")
+    if notice == "restored":
+        values = [request.query_params.get(key, "") for key in ("added", "skipped", "cards")]
+        if all(value.isdecimal() and len(value) <= 7 for value in values):
+            added, skipped, cards = map(int, values)
+            message = (
+                f"Added {added} {'story' if added == 1 else 'stories'} and "
+                f"{cards} card {'assignment' if cards == 1 else 'assignments'}. "
+                f"Skipped {skipped} existing {'story' if skipped == 1 else 'stories'}."
+            )
+            return {"kind": "success", "message": message}
     if notice in _NOTICES:
         kind, message = _NOTICES[notice]
         return {"kind": kind, "message": message}

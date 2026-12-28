@@ -324,6 +324,19 @@
     });
   });
 
+  const restoreForm = document.querySelector("[data-restore-form]");
+  if (restoreForm) {
+    const submit = restoreForm.querySelector("[type=submit]");
+    restoreForm.addEventListener("submit", () => {
+      submit.disabled = true;
+      submit.textContent = "Importing…";
+    });
+    window.addEventListener("pageshow", () => {
+      submit.disabled = false;
+      submit.textContent = "Import backup";
+    });
+  }
+
   const devForm = document.querySelector("[data-dev-nfc]");
   if (devForm) {
     const tagError = document.querySelector("[data-tag-error]");

@@ -7,14 +7,17 @@
     <span class="u-eyebrow">{{ content.content_type|replace('_', ' ') }}</span>
     <h1 class="u-display">{{ content.title }}</h1>
     <p>{{ tracks|length }} track{% if tracks|length != 1 %}s{% endif %} · Stored locally</p>
-    {% if virtual_uid %}
-    <form method="post" action="/tags/assign">
-      <input type="hidden" name="uid" value="{{ virtual_uid }}">
-      <input type="hidden" name="content_id" value="{{ content.id }}">
-      <input type="hidden" name="name" value="{{ content.title[:100] }}">
-      <button class="button button--pop" type="submit">Create virtual card</button>
-    </form>
-    {% endif %}
+    <div class="library-actions">
+      {% if virtual_uid %}
+      <form method="post" action="/tags/assign">
+        <input type="hidden" name="uid" value="{{ virtual_uid }}">
+        <input type="hidden" name="content_id" value="{{ content.id }}">
+        <input type="hidden" name="name" value="{{ content.title[:100] }}">
+        <button class="button button--pop" type="submit">Create virtual card</button>
+      </form>
+      {% endif %}
+      <a class="button button--outline" href="/library/backup?content_id={{ content.id }}">Download story ZIP</a>
+    </div>
   </div>
 </header>
 

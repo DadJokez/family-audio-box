@@ -110,7 +110,7 @@ class LocalContentProvider(ContentProvider):
                 artwork_path=artwork_path,
                 metadata=dict(metadata or {}),
             )
-            _write_manifest(staging / "metadata.json", content, tracks)
+            write_manifest(staging / "metadata.json", content, tracks)
             os.replace(staging, destination)
             try:
                 self.repository.add_content(content, tracks)
@@ -201,7 +201,7 @@ class LocalContentProvider(ContentProvider):
             previous = self._media_path(content.artwork_path)
             if previous.parent == directory:
                 previous.unlink(missing_ok=True)
-        _write_manifest(
+        write_manifest(
             directory / "metadata.json",
             updated,
             self.repository.list_content_tracks(content.id),
@@ -334,7 +334,7 @@ def natural_key(value: str) -> tuple[str | int, ...]:
     )
 
 
-def _write_manifest(path: Path, content: Content, tracks: Sequence[ContentTrack]) -> None:
+def write_manifest(path: Path, content: Content, tracks: Sequence[ContentTrack]) -> None:
     manifest = {
         "schema_version": 1,
         "id": content.id,
