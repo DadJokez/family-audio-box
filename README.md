@@ -69,6 +69,14 @@ python -m build
 Unit and integration tests use temporary SQLite databases and fake hardware.
 The mpv IPC tests use a fake Unix socket server, so CI does not need speakers.
 
+For the local browser suite, activate the Python environment, make the
+`playwright` package available to Node, and run `node tests/browser/virtual_familybox.cjs`.
+It launches Google Chrome in a temporary profile and runs FamilyBox on a
+random loopback port with its own database, audio and simulated reader. It
+requires an mpv build with AAC and MP3 encoding support. Set
+`FAMILYBOX_MPV_BINARY` if mpv is outside your PATH. The test tracks are
+silent and the test player runs muted.
+
 ## Raspberry Pi
 
 Start with Raspberry Pi OS Lite 64-bit on a Pi 3 Model A+. The Zero 2 W remains
