@@ -103,6 +103,13 @@ def test_navigation_volume_and_status_use_the_persistent_engine():
     assert manager.adjust_volume(80) == 100
     assert manager.adjust_volume(-150) == 0
     assert engine.snapshot().volume == 0
+    assert manager.toggle_mute() == 100
+    assert manager.toggle_mute() == 0
+    assert engine.snapshot().volume == 0
+    assert manager.adjust_volume(5) == 5
+    assert manager.toggle_mute() == 0
+    assert manager.toggle_mute() == 5
+    assert engine.snapshot().volume == 5
     manager.shutdown()
 
 

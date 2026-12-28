@@ -90,6 +90,7 @@ class PlaybackManager:
         self.device_id = device_id
         self.progress_interval_seconds = progress_interval_seconds
         self._volume = self._clamp_volume(initial_volume)
+        self._last_nonzero_volume = self._volume
 
         self._current: PlayableContent | None = None
         self._track_index = 0
@@ -308,9 +309,16 @@ class PlaybackManager:
     def set_volume(self, value: int | float) -> int:
         with self._lock:
             self.start()
-            self._volume = self._clamp_volume(value)
-            self.engine.set_volume(self._volume)
+            level = self._clamp_volume(value)
+            self.engine.set_volume(level)
+            self._volume = level
+            if level:
+                self._last_nonzero_volume = level
             return self._volume
+
+    def toggle_mute(self) -> int:
+        with self._lock:
+            return self.set_volume(0 if self._volume else self._last_nonzero_volume)
 
     def adjust_volume(self, delta: int | float) -> int:
         with self._lock:

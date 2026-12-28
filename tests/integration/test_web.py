@@ -160,6 +160,11 @@ def test_complete_simulated_player_flow_survives_restart(settings: Settings) -> 
         _wait_for(lambda: runtime.playback.status().track_index == 1)
         runtime.volume.rotate(2)
         _wait_for(lambda: runtime.playback.status().volume == 60)
+        runtime.volume.press()
+        _wait_for(lambda: runtime.playback.status().volume == 0)
+        assert not runtime.playback.status().paused
+        runtime.volume.press()
+        _wait_for(lambda: runtime.playback.status().volume == 60)
         runtime.buttons.press(ButtonAction.PLAY_PAUSE)
         _wait_for(lambda: runtime.playback.status().paused)
         runtime.buttons.press(ButtonAction.PLAY_PAUSE)

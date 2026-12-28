@@ -212,6 +212,7 @@ forcing the process group down.
 | Unknown tag appears | Any | Record last unknown UID for UI; do not destroy current mapping or write the tag. |
 | Play/pause button | Content loaded | Toggle pause/resume. |
 | Next/previous | Queue loaded | Persist the old track transition and load the adjacent track with defined boundary behavior. |
+| Encoder press | Any | Toggle between zero and the last nonzero volume without pausing playback. Turning the knob while muted adjusts from zero. |
 | Encoder step | Any | Clamp volume to the configured safe range and update mpv; coalesce persistence if volume is stored. |
 | Shutdown | Any | Persist active position once, then release resources. |
 
