@@ -123,19 +123,24 @@ multimeter. Keep the audio and controls boxed.
    and board revision. Confirm its SPI switch position from that exact board's
    markings before wiring; clone boards do not all use the same switch truth
    table.
-4. With power still disconnected, wire:
+4. With power disconnected, use this map for the ITEAD-style reader with
+   the eight-pin J3 header. The 5 V supply is specific to this board.
+   Check the input voltage and pin order before using a different module.
 
    | Pi physical pin | Pi signal | PN532 signal |
    | ---: | --- | --- |
-   | 17 | 3.3 V | 3.3V / VCC |
-   | 20 | Ground | GND |
+   | 2 | 5 V | J3 `VDD5V` |
+   | 9 | Ground | J3 `GND` |
    | 19 | GPIO10 / MOSI | MOSI |
    | 21 | GPIO9 / MISO | MISO |
    | 23 | GPIO11 / SCLK | SCK / SCLK |
-   | 24 | GPIO8 / CE0 | SSEL / SS / CS |
+   | 15 | GPIO22 / software chip select | NSS |
 
-5. Check every line end-to-end. Confirm there is no continuity between 3.3 V
-   and ground, then reconnect power.
+   For the current T-board and J3 placement, use the exact breadboard-hole map
+   in [the wiring reference](wiring.md#pn532-connections). Leave GPIO8/CE0,
+   GPIO7/CE1, J3 `RST`, and J3 `IRQ` disconnected.
+5. Check every line end-to-end. Confirm there is no continuity between 5 V and
+   ground, then reconnect power.
 6. After boot, run:
 
    ```sh
@@ -144,9 +149,11 @@ multimeter. Keep the audio and controls boxed.
    journalctl -u familybox -n 100 --no-pager
    ```
 
-7. Place the included test card or fob on the PN532. In the web UI, confirm an
-   unknown tag UID appears. The diagnostic command proves the SPI plumbing;
-   reading a real UID proves the PN532 itself.
+7. Open **Now playing**. Place the test card on the reader, lift it off, then
+   replace it. The live readout should show the card's UID, then “Waiting for
+   a tag”, then the same UID. In `/api/status`, `nfc.uid` should become `null`
+   while the card is away. The last unknown UID can persist after removal.
+   The diagnostic command alone only checks the Pi's SPI setup.
 
 **Checkpoint:** every NFC-stage check passes and repeated card placement/removal
 is detected. Do not add audio until this works reliably.

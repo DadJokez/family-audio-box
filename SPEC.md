@@ -70,13 +70,16 @@ Apple Music, Audible, NAS libraries, and family synchronization.
 | PN532 SPI MOSI | 10 |
 | PN532 SPI MISO | 9 |
 | PN532 SPI SCLK | 11 |
-| PN532 SPI CE0 | 8 |
+| PN532 SPI software CS | 22 |
+| SPI0 CE0/CE1 (kernel-owned; unwired) | 8, 7 |
 | OnOff SHIM (reserved) | 4, 17 |
 
 Buttons use internal pull-ups and connect to ground. GPIO4 and GPIO17 are never
-claimed by application controls. PN532 SPI is the supported V1 mode because
-current vendor documentation identifies Raspberry Pi I²C clock stretching as
-unreliable for this reader.
+claimed by application controls. The PN532 uses hardware SPI0 clock/data with
+software-controlled chip select on GPIO22; Linux owns CE0/CE1, so those pins
+remain unwired. PN532 SPI is the supported V1 mode because current vendor
+documentation identifies Raspberry Pi I²C clock stretching as unreliable for
+this reader.
 
 ## Software boundaries
 

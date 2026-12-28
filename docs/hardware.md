@@ -37,7 +37,7 @@ quantity does not mean that the first player needs every item in the pack.
 | --- | --- | --- | --- |
 | Computer | Raspberry Pi 3 Model A+, SKU 850289 | Micro Center Marietta; buy in store | Standard V1 board. Use its dimensions for the first enclosure. |
 | Storage | SanDisk Ultra 64 GB microSD card with adapter, ASIN B0G8KLQ64L | Amazon; ordered August 27, 2026 | More than enough capacity for the OS and a useful audio library. |
-| NFC reader | HiLetgo PN532 13.56 MHz SPI/I2C/UART module, ASIN B0CDWZ7SM9 | Amazon; ordered August 27, 2026 | Configure and use it in SPI mode. |
+| NFC reader | HiLetgo PN532 13.56 MHz SPI/I2C/UART module, ASIN B0CDWZ7SM9 | Amazon; ordered August 27, 2026 | The delivered module is an ITEAD-style board whose J3 header starts with `VDD5V`; configure and use it in SPI mode. |
 | Audio amplifier | AITRIP MAX98357A, three-pack, ASIN B0GCM7QRP6 | Amazon; ordered August 27, 2026 | One board is needed; the other two are spares. |
 | Speaker | GRS 3FR-4 3-inch 4-ohm full-range speaker, ASIN B00K2ESJZ2 | Amazon; ordered August 27, 2026 | One speaker. |
 | Transport controls | 24-piece assorted-color 16 mm momentary button set, ASIN B08SKJ6V7Z | Amazon; ordered August 27, 2026 | Use three distinguishable colors for previous, play/pause, and next. |
@@ -104,15 +104,21 @@ long-standing clock-stretching limitation. See the
 [Adafruit PN532 Raspberry Pi wiring and Python guide](https://learn.adafruit.com/adafruit-pn532-rfid-nfc?view=all#python-computer-wiring-2986203)
 and [Adafruit's clock-stretching explanation](https://learn.adafruit.com/working-with-i2c-devices/clock-stretching).
 
-V1 therefore uses hardware SPI0:
+V1 therefore uses hardware SPI0 clock/data and a separate software chip select:
 
 - MOSI: GPIO10
 - MISO: GPIO9
 - SCLK: GPIO11
-- chip select: CE0 / GPIO8
+- chip select (`NSS`): GPIO22
+- PN532 J3 power: Pi 5 V to `VDD5V`
 
-These are Raspberry Pi's documented SPI0 pins. See the
-[Raspberry Pi GPIO and alternate-function reference](https://www.raspberrypi.com/documentation/computers/raspberry-pi.html#gpio-and-the-40-pin-header).
+The three bus lines are Raspberry Pi's documented
+[SPI0 pins](https://www.raspberrypi.com/documentation/computers/raspberry-pi.html#gpio-and-the-40-pin-header).
+Blinka transfers through `/dev/spidev0.0`, which makes Linux toggle and reserve
+CE0 even though the CircuitPython bus-device layer separately drives the
+selected GPIO. Leave CE0/GPIO8 and CE1/GPIO7 unwired; GPIO22 is the active-low
+PN532 `NSS`. This is the default Linux wiring model documented in Adafruit's
+[SPI sensors and devices guide](https://learn.adafruit.com/circuitpython-on-raspberrypi-linux/spi-sensors-devices).
 The application reads only the immutable UID; it never writes configuration to
 a tag. Initial acceptance testing covers MIFARE Classic and other
 ISO/IEC 14443-A tags that the selected module and library can identify.

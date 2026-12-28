@@ -71,6 +71,22 @@ def test_pages_health_and_local_import(settings: Settings) -> None:
         assert (settings.media_dir / content_id / "002.m4b").is_file()
 
 
+def test_live_uid_clears_on_removal_and_returns_on_rescan(settings: Settings) -> None:
+    uid = "04A1B2C3"
+    with TestClient(create_app(settings)) as client:
+
+        def nfc_status() -> dict[str, str | None]:
+            return client.get("/api/status").json()["nfc"]
+
+        client.post("/api/dev/nfc", data={"uid": uid})
+        _wait_for(lambda: nfc_status()["uid"] == uid)
+        client.post("/api/dev/nfc/remove")
+        _wait_for(lambda: nfc_status()["uid"] is None)
+        assert nfc_status()["last_unknown_uid"] == uid
+        client.post("/api/dev/nfc", data={"uid": uid})
+        _wait_for(lambda: nfc_status()["uid"] == uid)
+
+
 def test_unknown_tag_assignment_starts_and_removal_pauses(settings: Settings) -> None:
     app = create_app(settings)
     with TestClient(app) as client:
