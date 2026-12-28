@@ -25,6 +25,10 @@
   const controlError = document.querySelector("[data-control-error]");
   const mute = document.querySelector('[data-action="mute"]');
   const sleepForm = document.querySelector("[data-sleep-form]");
+  const showMute = (volume) => {
+    mute.dataset.muted = String(volume === 0);
+    mute.textContent = volume === 0 ? "Unmute" : "Mute";
+  };
   const reportError = (element, message) => {
     element.textContent = message;
     element.hidden = false;
@@ -94,10 +98,16 @@
     bindText("play_label", playback.playing ? "Pause" : "Play");
     bindText("state_label", playback.state_label || "Ready");
     bindText("volume_limit", playback.volume_limit ?? 100);
-    if (!volumeTimer) mute.textContent = playback.volume === 0 ? "Unmute" : "Mute";
+    if (!volumeTimer) showMute(playback.volume);
     if (sleepForm) {
       sleepEnd = playback.sleep_remaining ? performance.now() + playback.sleep_remaining * 1000 : 0;
       fadeSeconds = playback.fade_seconds || 0;
+      if (playback.sleep_minutes && !sleepForm.closest("dialog").open) {
+        const minutes = sleepForm.elements.namedItem("minutes");
+        minutes.value = playback.sleep_minutes;
+        minutes.dispatchEvent(new Event("input"));
+        sleepForm.elements.namedItem("fade").checked = fadeSeconds > 0;
+      }
       showTimer();
     }
     bindText("track_number", playback.track_number || "—");
@@ -205,6 +215,8 @@
   document.querySelectorAll("[data-action]").forEach((button) => {
     button.addEventListener("click", async () => {
       revision++;
+      // Capture the displayed intent even if a knob or another tab just changed it.
+      const action = button === mute && mute.dataset.muted === "true" ? "unmute" : button.dataset.action;
       button.disabled = true;
       try {
         if (button === mute) {
@@ -215,7 +227,7 @@
           }
           await volumeRequest;
         }
-        const response = await fetch(`/api/controls/${button.dataset.action}`, { method: "POST" });
+        const response = await fetch(`/api/controls/${action}`, { method: "POST" });
         if (!response.ok) throw new Error();
         updateStatus(await response.json());
         controlError.hidden = true;
@@ -231,7 +243,7 @@
     slider.addEventListener("input", () => {
       revision++;
       bindText("volume", slider.value);
-      mute.textContent = slider.value === "0" ? "Unmute" : "Mute";
+      showMute(Number(slider.value));
       window.clearTimeout(volumeTimer);
       pendingVolume = async () => {
         pendingVolume = null;

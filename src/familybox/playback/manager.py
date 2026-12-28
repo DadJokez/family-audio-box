@@ -335,6 +335,10 @@ class PlaybackManager:
         with self._lock:
             return self.set_volume(0 if self._volume else self._last_nonzero_volume)
 
+    def unmute(self) -> int:
+        with self._lock:
+            return self._volume or self.set_volume(self._last_nonzero_volume)
+
     def adjust_volume(self, delta: int | float) -> int:
         with self._lock:
             return self.set_volume(self._volume + delta)
@@ -588,7 +592,9 @@ class PlaybackManager:
                     next_save = time.monotonic() + self.progress_interval_seconds
                     try:
                         completion_needs_save = self._completed and not self._completion_persisted
-                        if self._current is not None and (not self._paused or completion_needs_save):
+                        if self._current is not None and (
+                            not self._paused or completion_needs_save
+                        ):
                             self._persist_locked()
                     except Exception:
                         logger.exception("periodic playback progress persistence failed")

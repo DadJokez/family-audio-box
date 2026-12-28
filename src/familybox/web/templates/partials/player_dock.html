@@ -26,7 +26,7 @@
   </div>
   <div class="dock-volume">
     <label for="dock-volume">Volume <span class="u-mono"><span data-bind="volume">{{ player.volume|default(50) }}</span> / <span data-bind="volume_limit">{{ player.volume_limit|default(100) }}</span></span></label>
-    <button class="mute-control" type="button" data-action="mute">{{ 'Unmute' if player.volume == 0 else 'Mute' }}</button>
+    <button class="mute-control" type="button" data-action="mute" data-muted="{{ 'true' if player.volume == 0 else 'false' }}">{{ 'Unmute' if player.volume == 0 else 'Mute' }}</button>
     <input id="dock-volume" type="range" min="0" max="{{ player.volume_limit|default(100) }}" step="1" value="{{ player.volume|default(50) }}" data-volume>
   </div>
   <div class="dock-time u-mono">

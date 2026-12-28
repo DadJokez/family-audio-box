@@ -108,7 +108,8 @@ function atStart(playback, title) {
 }
 async function control(action) {
   const request = page.waitForResponse(base + "/api/controls/" + action);
-  await el('[data-player-dock] [data-action="' + action + '"]').click();
+  const selector = action === "unmute" ? "mute" : action;
+  await el('[data-player-dock] [data-action="' + selector + '"]').click();
   assert((await request).ok());
 }
 async function upload(title, files, cover) {
@@ -454,7 +455,7 @@ async function suite() {
   assert.equal((await status()).playback.volume, 0);
   assert(await playing(a));
   assert(await button("Unmute").isVisible());
-  await control("mute");
+  await control("unmute");
   assert.equal((await status()).playback.volume, 32);
   await el("[data-volume]").evaluate(slider => {
     slider.value = "27";
@@ -462,7 +463,7 @@ async function suite() {
     document.querySelector("[data-action=mute]").click();
   });
   await until(async () => (await status()).playback.volume === 0, "mute during slider input");
-  await control("mute");
+  await control("unmute");
   assert.equal((await status()).playback.volume, 27);
   await el("[data-volume]").press("End");
   await until(async () => (await status()).playback.volume === 32, "slider at ceiling");

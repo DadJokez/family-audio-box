@@ -361,7 +361,8 @@ def create_web_app(*, lifespan: Lifespan | None = None) -> FastAPI:
             "pause": runtime.playback.pause,
             "next": runtime.playback.next,
             "previous": runtime.playback.previous,
-            "mute": runtime.playback.toggle_mute,
+            "mute": lambda: runtime.playback.set_volume(0),
+            "unmute": runtime.playback.unmute,
         }
         control = controls.get(action)
         if control is None:

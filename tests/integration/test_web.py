@@ -395,10 +395,13 @@ def test_parent_limit_controls_browser_and_encoder_across_restart(settings: Sett
         # Queue the press behind every detent, including turns at the ceiling.
         runtime.volume.press()
         _wait_for(lambda: playback()["volume"] == 0)
-        assert client.post("/api/controls/mute").json()["playback"]["volume"] == 37
+        # A stale browser pressing Mute can never turn the sound back on.
+        assert client.post("/api/controls/mute").json()["playback"]["volume"] == 0
+        assert client.post("/api/controls/unmute").json()["playback"]["volume"] == 37
+        assert client.post("/api/controls/unmute").json()["playback"]["volume"] == 37
         assert client.post("/api/controls/mute").json()["playback"]["volume"] == 0
         assert "Volume limit saved" in save(21, "0284")
-        assert client.post("/api/controls/mute").json()["playback"]["volume"] == 21
+        assert client.post("/api/controls/unmute").json()["playback"]["volume"] == 21
         assert "0284" not in client.get("/device").text
         assert "0284" not in client.get("/api/status").text
     with TestClient(create_app(settings)) as client:
