@@ -226,6 +226,15 @@ class MpvClient:
                         # Property-change and playback events share the IPC stream.
                         continue
                     error = response.get("error", "success")
+                    # mpv has no per-file values between chapters or after the
+                    # queue ends. Report these as absent on normal status polls.
+                    if (
+                        error == "property unavailable"
+                        and len(encoded_command) == 2
+                        and encoded_command[0] == "get_property"
+                        and encoded_command[1] in ("time-pos", "duration", "eof-reached")
+                    ):
+                        return None
                     if error != "success":
                         raise MpvCommandError(f"mpv command {encoded_command[0]!r} failed: {error}")
                     return response.get("data")
@@ -278,10 +287,9 @@ class MpvClient:
             self.pause()
         self.command("playlist-play-index", start_index)
         if position_seconds > 0:
-            self._wait_for_track(start_index)
-            self.seek(position_seconds)
+            self._seek_track(start_index, position_seconds)
 
-    def _wait_for_track(self, index: int) -> None:
+    def _seek_track(self, index: int, position_seconds: float) -> None:
         # mpv acknowledges playlist changes before it opens the file. Seeking
         # too early fails, and playlist-pos alone may still refer to a pending file.
         deadline = time.monotonic() + self.command_timeout_seconds
@@ -291,9 +299,11 @@ class MpvClient:
                     self.get_property("playlist-playing-pos") == index
                     and self.get_property("time-pos") is not None
                 ):
-                    return
+                    break
             time.sleep(0.01)
-        raise MpvCommandError(f"mpv did not load track {index} in time to resume")
+        else:
+            raise MpvCommandError(f"mpv did not load track {index} in time to seek")
+        self.command("seek", max(0.0, float(position_seconds)), "absolute+exact")
 
     def pause(self) -> None:
         self.set_property("pause", True)
@@ -308,7 +318,10 @@ class MpvClient:
         self.command("playlist-prev", "weak")
 
     def seek(self, position_seconds: float) -> None:
-        self.command("seek", max(0.0, float(position_seconds)), "absolute+exact")
+        index = self.get_property("playlist-pos")
+        if not isinstance(index, int) or index < 0:
+            raise MpvCommandError("mpv has no selected track to seek")
+        self._seek_track(index, position_seconds)
 
     def set_volume(self, value: float) -> None:
         self.set_property("volume", min(100.0, max(0.0, float(value))))

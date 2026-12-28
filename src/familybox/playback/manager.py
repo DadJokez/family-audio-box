@@ -296,10 +296,10 @@ class PlaybackManager:
                 self._completion_persisted = False
                 self._persist_locked()
                 return
+            self.engine.seek(target_position)
             self._position_seconds = target_position
             self._completed = False
             self._completion_persisted = False
-            self.engine.seek(self._position_seconds)
 
     def stop(self) -> None:
         """Persist and unload the current queue without shutting down mpv."""
