@@ -50,8 +50,9 @@ FAMILYBOX_AUDIO=mpv ./scripts/dev.sh
 
 On a development player, import audio in **Library** and choose **Create
 virtual card** on the story page. Open **Now playing** and tap a card to
-play it. **Remove card** pauses playback. Switching cards and putting one
-back exercises the same resume behavior as the physical NFC reader. These
+play it. **Remove card** pauses playback. Put the same card back to resume,
+even after restarting the player. Switching cards starts chapter one every
+time, including when you return to a card you played earlier. These
 cards are only available with fake hardware and development endpoints enabled.
 
 No phone, internet connection, hosted API, or JavaScript build is needed.

@@ -36,7 +36,7 @@
     <div class="hero-copy">
       <span class="state-label"><span class="status-dot{% if not status.playing %} status-dot--quiet{% endif %}"></span><span data-bind="state_label">{{ status.state_label|default('Ready') }}</span></span>
       <h2 class="u-display" data-bind="title">{{ status.title|default('Place a story on the box', true) }}</h2>
-      <p data-bind="track_title">{{ status.track_title|default('Known tags begin where this player left off.', true) }}</p>
+      <p data-bind="track_title">{{ status.track_title|default('Place a known tag on the box.', true) }}</p>
 
       <div class="chapter-progress">
         <div class="progress-labels">

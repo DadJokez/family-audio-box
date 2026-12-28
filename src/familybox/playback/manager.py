@@ -125,16 +125,18 @@ class PlaybackManager:
             )
             self._worker.start()
 
-    def play(self, playable: PlayableContent) -> None:
+    def play(self, playable: PlayableContent, *, restart: bool = False) -> None:
         with self._lock:
             self.start()
             content_id = playable.content.id
-            if self.current_content_id == content_id:
+            if not restart and self.current_content_id == content_id:
                 self.resume()
                 return
             self._persist_locked()
 
-            state = self.state_store.get_playback_state(self.device_id, content_id)
+            state = (
+                None if restart else self.state_store.get_playback_state(self.device_id, content_id)
+            )
             if state is None or state.completed or state.track_index >= len(playable.tracks):
                 track_index, position_seconds = 0, 0.0
             else:
@@ -154,6 +156,9 @@ class PlaybackManager:
             self._paused = False
             self._completed = False
             self._completion_persisted = False
+            if restart:
+                # A power loss before the next checkpoint must not revive an old chapter.
+                self._save_cached_state_locked()
             logger.info(
                 "playback started",
                 extra={

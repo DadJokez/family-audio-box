@@ -415,6 +415,24 @@ class Database:
             ).fetchall()
         return [_unknown_tag_from_row(row) for row in rows]
 
+    def get_last_card(self, device_id: str) -> tuple[str, str] | None:
+        with self._lock:
+            row = self.connection.execute(
+                "SELECT uid, content_id FROM last_card WHERE device_id = ?", (device_id,)
+            ).fetchone()
+        return (row["uid"], row["content_id"]) if row else None
+
+    def save_last_card(self, device_id: str, uid: str, content_id: str) -> None:
+        with self.transaction() as connection:
+            connection.execute(
+                """
+                INSERT INTO last_card(device_id, uid, content_id) VALUES (?, ?, ?)
+                ON CONFLICT(device_id) DO UPDATE SET
+                    uid = excluded.uid, content_id = excluded.content_id
+                """,
+                (device_id, uid, content_id),
+            )
+
     def save_playback_state(self, state: PlaybackState) -> PlaybackState:
         with self.transaction() as connection:
             connection.execute(

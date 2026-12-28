@@ -17,7 +17,9 @@ a central server, synchronization, or commercial provider integration.
 3. The resolver looks up that UID in the local database.
 4. Known content loads through a provider-neutral descriptor and starts or resumes.
 5. Removing the active object pauses and persists playback.
-6. Replacing the object resumes the same device’s saved position.
+6. Replacing the last played object resumes this device’s saved position.
+   Switching to a different assigned object starts its first chapter at zero,
+   including when switching back. An unassigned object leaves the bookmark intact.
 7. The rotary encoder changes volume; its switch and the dedicated buttons are
    available to the player service.
 8. Previous, play/pause, and next controls work physically and from the web UI.
@@ -119,6 +121,7 @@ Progress is persisted:
 - approximately every 60 seconds while playing
 - when pausing
 - before changing content
+- at the start of a different card, replacing its old bookmark
 - during graceful shutdown
 
 Periodic UI reads do not write to SQLite.
@@ -150,6 +153,7 @@ Core records:
   artwork_path, metadata, created_at)`
 - `content_tracks(id, content_id, track_index, title, local_path, metadata)`
 - `tags(uid, content_id, name, created_at)`
+- `last_card(device_id, uid, content_id)` for the one card that can resume
 - `playback_states(device_id, content_id, track_index, position_seconds,
   completed, updated_at)`
 - local NFC observation/app state needed for the most recent unknown tag
@@ -192,7 +196,7 @@ A bench player is V1-complete when it can:
 3. resolve it to a local audiobook;
 4. start from the beginning or the saved device-specific position;
 5. pause when the object leaves;
-6. resume when it returns;
+6. resume the same object and start from the beginning on a card change;
 7. adjust volume with the encoder;
 8. navigate and toggle playback with physical buttons;
 9. preserve position through reboot;

@@ -29,6 +29,10 @@ logger = logging.getLogger(__name__)
 class PlayerRepository(Protocol):
     def resolve_tag(self, uid: str) -> Content | None: ...
 
+    def get_last_card(self, device_id: str) -> tuple[str, str] | None: ...
+
+    def save_last_card(self, device_id: str, uid: str, content_id: str) -> None: ...
+
 
 class PlayerService:
     """The offline control plane for one independent physical player."""
@@ -101,12 +105,17 @@ class PlayerService:
                 extra={"provider": provider_name, "content_id": content.id},
             )
             return
-        if self.playback.current_content_id == content.id:
+        device_id = self.playback.device_id
+        last_card = await asyncio.to_thread(self.repository.get_last_card, device_id)
+        same_card = last_card == (uid, content.id)
+        if same_card and self.playback.current_content_id == content.id:
             await asyncio.to_thread(self.playback.resume)
         else:
             playable = await asyncio.to_thread(provider.resolve, content)
-            await asyncio.to_thread(self.playback.play, playable)
+            await asyncio.to_thread(self.playback.play, playable, restart=not same_card)
         self._active_uid = uid
+        if not same_card:
+            await asyncio.to_thread(self.repository.save_last_card, device_id, uid, content.id)
 
     async def _handle_button(self, button: Button) -> None:
         actions: dict[Button, Callable[[], object]] = {

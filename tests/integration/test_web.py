@@ -170,6 +170,68 @@ def test_complete_simulated_player_flow_survives_restart(settings: Settings) -> 
         assert status.paused is False
 
 
+def test_only_the_last_played_card_resumes(settings: Settings) -> None:
+    moon, train, second_moon = "0401", "0402", "0403"
+
+    def place(uid: str) -> None:
+        assert client.post("/api/dev/nfc", data={"uid": uid}).is_success
+        _wait_for(lambda: runtime.player.detected_uid == uid and not runtime.playback.status().paused)
+
+    def remove() -> None:
+        assert client.post("/api/dev/nfc/remove").is_success
+        _wait_for(lambda: runtime.player.detected_uid is None and runtime.playback.status().paused)
+
+    def assert_start(content_id: str) -> None:
+        status = runtime.playback.status()
+        assert status.content_id == content_id
+        assert status.track_index == 0
+        assert status.position_seconds < 1
+
+    with TestClient(create_app(settings)) as client:
+        runtime: FamilyBoxRuntime = client.app.state.runtime
+        a = _import_story(client, "Moon")
+        b = _import_story(client, "Train")
+        for uid, story in [(moon, a), (train, b), (second_moon, a)]:
+            runtime.database.assign_tag(uid, story)
+        place(moon)
+        runtime.playback.next()
+        runtime.playback.seek(12)
+        remove()
+        place(moon)
+        assert runtime.playback.status().track_index == 1
+        assert runtime.playback.status().position_seconds >= 12
+        place(train)
+        assert_start(b)
+        runtime.playback.seek(9)
+        runtime.playback.pause()
+        place(moon)
+        assert_start(a)
+        runtime.playback.next()
+        runtime.playback.seek(7)
+        remove()
+        place(second_moon)
+        assert_start(a)
+        runtime.playback.seek(5)
+        client.post("/api/dev/nfc", data={"uid": "DEADBEEF"})
+        _wait_for(lambda: runtime.player.last_unknown_uid == "DEADBEEF")
+        assert runtime.playback.status().paused
+        place(second_moon)
+        assert runtime.playback.status().position_seconds >= 5
+        remove()
+
+    with TestClient(create_app(settings)) as client:
+        runtime = client.app.state.runtime
+        place(train)
+        assert_start(b)
+        runtime.playback.seek(8)
+        remove()
+
+    with TestClient(create_app(settings)) as client:
+        runtime = client.app.state.runtime
+        place(train)
+        assert runtime.playback.status().position_seconds >= 8
+
+
 def test_edit_unassign_and_delete_workflows(settings: Settings) -> None:
     app = create_app(settings)
     with TestClient(app) as client:

@@ -18,6 +18,13 @@ class TagRepository:
     def __init__(self) -> None:
         self.known: set[str] = set()
         self.observations: list[str] = []
+        self.last_cards: dict[str, tuple[str, str]] = {}
+
+    def get_last_card(self, device_id: str):
+        return self.last_cards.get(device_id)
+
+    def save_last_card(self, device_id: str, uid: str, content_id: str):
+        self.last_cards[device_id] = (uid, content_id)
 
     def resolve_tag(self, uid: str):
         return object() if uid in self.known else None

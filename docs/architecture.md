@@ -86,8 +86,10 @@ UID replaces the current presence only after it is stable. Resolution is a
 service concern: a stable UID with no `Tag` row emits `unknown_tag(uid)` and is
 made visible to the web UI without mutating the physical tag.
 
-Removing the active object pauses by default. Replacing the same object resumes
-from in-memory state or the device-specific persisted position. Assigning an
+Removing the active object pauses playback. Only the last successfully played
+UID and content pair on this device can resume, even after a restart. A different
+pair starts at chapter one, including a second card for the same story. An
+unassigned object leaves the previous bookmark intact. Assigning an
 unknown UID in the UI commits the tag mapping first; the next service
 resolution uses it immediately without restart.
 
@@ -134,6 +136,9 @@ SQLite is the only database. Ordered migrations create and evolve `Device`,
 repositories/transactions rather than SQL in GPIO, provider, playback, or web
 modules.
 
+The `last_card` row records the last played UID and content ID per device.
+On upgrade, the newest checkpoint becomes eligible for resume only if exactly
+one card maps to its story. Older checkpoints remain available as history.
 Playback state identity is `(device_id, content_id)`. It must never be keyed by
 child or content alone. Stable UUID-shaped IDs and provider references leave
 room for a future family catalog without changing offline ownership: each box
@@ -199,11 +204,11 @@ forcing the process group down.
 
 | Input | Current state | Required result |
 | --- | --- | --- |
-| Known tag appears | Idle | Resolve queue, restore this device's state, play. |
+| Known tag appears | Idle | Resume only if it matches the last card and story on this device. |
 | Same tag repeats | Playing or paused | No duplicate load or seek. |
 | Active tag is removed | Playing | Capture position, persist, pause. |
 | Same tag returns | Paused by removal | Resume without rebuilding unrelated state. |
-| Different known tag appears | Any content active | Persist old content, load and restore new content, play. |
+| Different known tag appears | Any content active | Save the outgoing position and play the new card from the beginning. |
 | Unknown tag appears | Any | Record last unknown UID for UI; do not destroy current mapping or write the tag. |
 | Play/pause button | Content loaded | Toggle pause/resume. |
 | Next/previous | Queue loaded | Persist the old track transition and load the adjacent track with defined boundary behavior. |
