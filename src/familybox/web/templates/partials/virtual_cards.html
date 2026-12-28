@@ -1,0 +1,36 @@
+<section class="shelf" data-shelf aria-labelledby="shelf-title">
+  <header class="page-header">
+    <span class="u-eyebrow">Virtual cards</span>
+    <h1 class="u-display" id="shelf-title">Pick a story.</h1>
+    <p>Tap a card to play. Remove it to pause. Tap it again to pick up where you left off.</p>
+  </header>
+  <div class="story-cards">
+    {% for card in cards %}
+    <button type="button" class="story-card library-card" data-card="{{ card.uid }}"
+            aria-pressed="{{ 'true' if nfc.uid == card.uid else 'false' }}">
+      <span class="story-picture">
+        {% if card.has_artwork %}
+        <img src="/artwork/{{ card.content_id }}" alt="">
+        {% else %}
+        <span class="u-display" aria-hidden="true">{{ card.content_title[:1] }}</span>
+        {% endif %}
+      </span>
+      <span class="story-caption">
+        <span>
+          <span class="u-eyebrow">{{ card.name if card.name and card.name != card.content_title else 'Card %02d'|format(loop.index) }}</span>
+          <strong class="u-display">{{ card.content_title }}</strong>
+        </span>
+        <span class="card-action" data-card-action>Play</span>
+      </span>
+    </button>
+    {% endfor %}
+  </div>
+  <div class="shelf-controls">
+    <div role="status">
+      <strong data-reader>{{ 'Card in place' if nfc.uid else 'No card in place' }}</strong>
+      <span data-chapter class="u-muted"></span>
+    </div>
+    <button class="button button--outline" type="button" data-remove-card {% if not nfc.uid %}disabled{% endif %}>Remove card</button>
+  </div>
+  <p class="callout callout--error" data-card-error role="alert" hidden></p>
+</section>

@@ -12,6 +12,7 @@ from contextlib import AbstractAsyncContextManager
 from pathlib import Path
 from typing import Annotated, Any, Protocol
 from urllib.parse import quote
+from uuid import uuid4
 
 from fastapi import FastAPI, File, Form, HTTPException, Request, UploadFile
 from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, RedirectResponse
@@ -106,6 +107,8 @@ def create_web_app(*, lifespan: Lifespan | None = None) -> FastAPI:
     async def now_playing(request: Request) -> HTMLResponse:
         runtime = _runtime(request)
         context = await _base_context(request, runtime, active_page="now-playing")
+        if _virtual_reader(runtime):
+            context["cards"] = _tag_views(runtime.database)
         return templates.TemplateResponse(
             request=request,
             name="now_playing.html",
@@ -172,6 +175,10 @@ def create_web_app(*, lifespan: Lifespan | None = None) -> FastAPI:
             )
         tracks = runtime.database.list_content_tracks(content_id)
         context = await _base_context(request, runtime, active_page="library")
+        if _virtual_reader(runtime) and not any(
+            tag.content_id == content_id for tag in runtime.database.list_tags()
+        ):
+            context["virtual_uid"] = uuid4().hex[:14].upper()
         context.update(
             {
                 "content": content,
@@ -293,7 +300,7 @@ def create_web_app(*, lifespan: Lifespan | None = None) -> FastAPI:
         runtime = _runtime(request)
         context = await _base_context(request, runtime, active_page="device")
         context["device"] = _device_view(runtime)
-        context["dev_endpoints"] = runtime.settings.dev_endpoints
+        context["dev_endpoints"] = _virtual_reader(runtime)
         return templates.TemplateResponse(
             request=request,
             name="device.html",
@@ -491,6 +498,7 @@ def _tag_views(database: Database) -> list[dict[str, Any]]:
                 "name": tag.name,
                 "content_id": tag.content_id,
                 "content_title": content.title if content else "Missing content",
+                "has_artwork": bool(content and content.artwork_path),
             }
         )
     return views
@@ -676,8 +684,12 @@ def _error_redirect(path: str, error: Exception) -> RedirectResponse:
     )
 
 
+def _virtual_reader(runtime: FamilyBoxRuntimeView) -> bool:
+    return runtime.settings.dev_endpoints and runtime.settings.hardware_mode == "fake"
+
+
 def _require_dev_hardware(runtime: FamilyBoxRuntimeView) -> None:
-    if not runtime.settings.dev_endpoints or runtime.settings.hardware_mode != "fake":
+    if not _virtual_reader(runtime):
         raise HTTPException(status_code=404, detail="Not found")
 
 

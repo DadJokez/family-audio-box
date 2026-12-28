@@ -199,11 +199,35 @@ def test_edit_unassign_and_delete_workflows(settings: Settings) -> None:
         assert not (settings.media_dir / content_id).exists()
 
 
+def test_virtual_cards_follow_library_assignments(settings: Settings) -> None:
+    with TestClient(create_app(settings)) as client:
+        content_id = _import_story(client, "Test story")
+        detail = client.get(f"/library/{content_id}")
+        uid = detail.context["virtual_uid"]
+        assert "Create virtual card" in detail.text
+        client.post("/tags/assign", data={"uid": uid, "content_id": content_id})
+        assert "Create virtual card" not in client.get(f"/library/{content_id}").text
+        shelf = client.get("/now-playing")
+        assert f'data-card="{uid}"' in shelf.text
+        assert "Test story" in shelf.text
+        client.post("/api/dev/nfc", data={"uid": uid})
+        _wait_for(lambda: client.get("/api/status").json()["playback"]["playing"])
+        assert 'aria-pressed="true"' in client.get("/now-playing").text
+        client.post("/api/dev/nfc/remove")
+        _wait_for(lambda: client.get("/api/status").json()["playback"]["paused"])
+        client.post(f"/tags/{uid}/delete")
+        assert "data-card=" not in client.get("/now-playing").text
+
+
 def test_dev_hardware_endpoints_are_hidden_when_disabled(settings: Settings) -> None:
     disabled = replace(settings, dev_endpoints=False)
     app = create_app(disabled)
     with TestClient(app) as client:
         assert client.post("/api/dev/nfc", data={"uid": "01020304"}).status_code == 404
+        content_id = _import_story(client)
+        client.post("/tags/assign", data={"uid": "01020304", "content_id": content_id})
+        assert "data-shelf" not in client.get("/now-playing").text
+        assert "Create virtual card" not in client.get(f"/library/{content_id}").text
 
 
 def test_pi_hardware_failures_leave_diagnostic_ui_available(

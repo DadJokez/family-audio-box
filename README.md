@@ -48,6 +48,12 @@ To exercise actual audio on a development machine, install `mpv` and start with:
 FAMILYBOX_AUDIO=mpv ./scripts/dev.sh
 ```
 
+On a development player, import audio in **Library** and choose **Create
+virtual card** on the story page. Open **Now playing** and tap a card to
+play it. **Remove card** pauses playback. Switching cards and putting one
+back exercises the same resume behavior as the physical NFC reader. These
+cards are only available with fake hardware and development endpoints enabled.
+
 No phone, internet connection, hosted API, or JavaScript build is needed.
 
 ## Tests and checks
