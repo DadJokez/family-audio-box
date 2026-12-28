@@ -269,13 +269,29 @@ class MpvClient:
 
         self.command("stop")
         self.command("playlist-clear")
-        self.command("loadfile", str(tracks[0]), "replace")
-        for track in tracks[1:]:
+        # Queue without starting chapter one while restoring a later chapter.
+        for track in tracks:
             self.command("loadfile", str(track), "append")
-        if start_index:
-            self.set_property("playlist-pos", start_index)
         if position_seconds > 0:
-            self.command("seek", float(position_seconds), "absolute+exact")
+            self.pause()
+        self.command("playlist-play-index", start_index)
+        if position_seconds > 0:
+            self._wait_for_track(start_index)
+            self.seek(position_seconds)
+
+    def _wait_for_track(self, index: int) -> None:
+        # mpv acknowledges playlist changes before it opens the file. Seeking
+        # too early fails, and playlist-pos alone may still refer to a pending file.
+        deadline = time.monotonic() + self.command_timeout_seconds
+        while time.monotonic() < deadline:
+            with suppress(MpvCommandError):
+                if (
+                    self.get_property("playlist-playing-pos") == index
+                    and self.get_property("time-pos") is not None
+                ):
+                    return
+            time.sleep(0.01)
+        raise MpvCommandError(f"mpv did not load track {index} in time to resume")
 
     def pause(self) -> None:
         self.set_property("pause", True)

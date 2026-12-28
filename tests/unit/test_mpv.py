@@ -4,11 +4,48 @@ import json
 import socket
 import threading
 from pathlib import Path
+from unittest.mock import Mock, call
 from uuid import uuid4
 
 import pytest
 
 from familybox.playback.mpv import MpvClient, MpvCommandError, MpvUnavailableError
+
+
+def test_resume_waits_for_the_requested_chapter_before_seeking(monkeypatch):
+    client = MpvClient()
+    command = Mock()
+    monkeypatch.setattr(client, "command", command)
+    # The old chapter is still closing, then the new one has no position yet.
+    properties = Mock(side_effect=[0, 1, MpvCommandError("property unavailable"), 1, 0.0])
+    monkeypatch.setattr(client, "get_property", properties)
+    client.load_playlist(["a.m4a", "b.m4a"], start_index=1, position_seconds=12.5)
+    assert command.call_args_list == [
+        call("stop"),
+        call("playlist-clear"),
+        call("loadfile", "a.m4a", "append"),
+        call("loadfile", "b.m4a", "append"),
+        call("set_property", "pause", True),
+        call("playlist-play-index", 1),
+        call("seek", 12.5, "absolute+exact"),
+    ]
+    assert properties.call_args_list == [
+        call("playlist-playing-pos"),
+        call("playlist-playing-pos"),
+        call("time-pos"),
+        call("playlist-playing-pos"),
+        call("time-pos"),
+    ]
+
+
+def test_resume_timeout_never_seeks_the_wrong_file(monkeypatch):
+    client = MpvClient(command_timeout_seconds=0.005)
+    command = Mock()
+    monkeypatch.setattr(client, "command", command)
+    monkeypatch.setattr(client, "get_property", lambda name: -1)
+    with pytest.raises(MpvCommandError, match="did not load"):
+        client.load_playlist(["a.m4a"], position_seconds=10)
+    assert call("seek", 10, "absolute+exact") not in command.call_args_list
 
 
 @pytest.fixture
