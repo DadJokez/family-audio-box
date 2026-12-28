@@ -1,5 +1,6 @@
 {% set player = status|default({}) %}
 <section class="player-dock" aria-label="Playback controls" data-player-dock>
+  <p class="callout callout--error" role="alert" data-control-error hidden></p>
   <div class="dock-progress" aria-hidden="true">
     <span data-progress-bar style="width: {{ player.progress_percent|default(0) }}%"></span>
   </div>

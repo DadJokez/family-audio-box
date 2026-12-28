@@ -248,7 +248,8 @@ With the working subsystems still accessible on the bench:
 
 1. Import a real story through the Library page.
 2. Scan the NFC card and assign the story to its UID.
-3. Start playback by placing the card; remove it to pause; replace it to resume.
+3. Place a card, remove it to pause and replace it to resume. Play a second
+   card, then return to the first and confirm it starts at chapter one.
 4. Verify previous, play/pause, next, and—after approval—the volume encoder.
 5. Reboot and confirm the saved story position resumes.
 6. Disconnect internet access while keeping the local Wi-Fi network available;

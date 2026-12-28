@@ -21,14 +21,15 @@ def database(tmp_path):
         yield repository
 
 
-def test_initializes_with_wal_foreign_keys_and_one_migration(database):
+def test_initializes_with_wal_foreign_keys_and_migrations(database):
     connection = database.connection
 
     assert connection.execute("PRAGMA journal_mode").fetchone()[0] == "wal"
     assert connection.execute("PRAGMA foreign_keys").fetchone()[0] == 1
     assert [
-        row["version"] for row in connection.execute("SELECT version FROM schema_migrations")
-    ] == ["0001_initial"]
+        row["version"]
+        for row in connection.execute("SELECT version FROM schema_migrations ORDER BY version")
+    ] == ["0001_initial", "0002_last_card"]
 
 
 def test_content_tracks_are_ordered_and_cascade(database):
@@ -162,6 +163,43 @@ def test_playback_progress_is_scoped_to_device(database):
     assert database.get_playback_state(device_b.id, content.id) == state_b
 
 
+def test_upgrade_restores_only_the_last_unambiguous_card_per_device(tmp_path):
+    path = tmp_path / "familybox.db"
+    old_schema = tmp_path / "old"
+    old_schema.mkdir()
+    migration = Database(path).migrations_dir / "0001_initial.sql"
+    (old_schema / migration.name).write_bytes(migration.read_bytes())
+    with Database(path, migrations_dir=old_schema) as old:
+        for title, uid in [("Moon", "0401"), ("Train", "0402")]:
+            old.add_content(
+                Content(id=title, title=title, provider="local", provider_reference=title)
+            )
+            old.assign_tag(uid, title)
+        old.assign_tag("04AA", "Train")
+        now = datetime.now(UTC)
+        for device_id, books in [("A", ["Train", "Moon"]), ("B", ["Moon", "Train"])]:
+            old.save_device(Device(id=device_id, name=device_id))
+            for index, title in enumerate(books):
+                old.save_playback_state(
+                    PlaybackState(
+                        device_id=device_id,
+                        content_id=title,
+                        position_seconds=12,
+                        updated_at=now + timedelta(seconds=index),
+                    )
+                )
+
+    with Database(path) as upgraded:
+        assert upgraded.get_last_card("A") == ("0401", "Moon")
+        assert upgraded.get_last_card("B") is None
+        assert upgraded.get_playback_state("A", "Train").position_seconds == 12
+        upgraded.save_last_card("B", "04AA", "Train")
+        assert upgraded.get_last_card("A") == ("0401", "Moon")
+        assert upgraded.get_last_card("B") == ("04AA", "Train")
+        upgraded.delete_content("Train")
+        assert upgraded.get_last_card("B") is None
+
+
 def test_initialization_is_idempotent(tmp_path):
     path = tmp_path / "familybox.db"
     with Database(path) as first:
@@ -170,5 +208,5 @@ def test_initialization_is_idempotent(tmp_path):
     with Database(path) as reopened:
         assert len(reopened.list_children()) == 1
         assert (
-            reopened.connection.execute("SELECT COUNT(*) FROM schema_migrations").fetchone()[0] == 1
+            reopened.connection.execute("SELECT COUNT(*) FROM schema_migrations").fetchone()[0] == 2
         )

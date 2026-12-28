@@ -254,7 +254,7 @@ class LocalContentProvider(ContentProvider):
                             for item in resolved.rglob("*")
                             if item.is_file() and item.suffix.lower() in SUPPORTED_AUDIO_EXTENSIONS
                         ),
-                        key=lambda item: _natural_key(str(item.relative_to(resolved))),
+                        key=lambda item: natural_key(str(item.relative_to(resolved))),
                     )
                 )
             elif resolved.suffix.lower() in SUPPORTED_PLAYLIST_EXTENSIONS:
@@ -328,7 +328,7 @@ def _default_title(sources: Sequence[Path]) -> str:
     return source.name
 
 
-def _natural_key(value: str) -> tuple[object, ...]:
+def natural_key(value: str) -> tuple[str | int, ...]:
     return tuple(
         int(part) if part.isdigit() else part.casefold() for part in re.split(r"(\d+)", value)
     )

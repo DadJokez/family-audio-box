@@ -1,6 +1,9 @@
 {% extends "base.html" %}
 {% block title %}Now playing · FamilyBox{% endblock %}
 {% block content %}
+{% if cards %}
+{% include "partials/virtual_cards.html" %}
+{% else %}
 <header class="page-header page-header--split">
   <div>
     <span class="u-eyebrow">Now playing</span>
@@ -14,6 +17,9 @@
     </span>
   </div>
 </header>
+{% if cards is defined %}
+<div class="callout">To try a virtual card, open a story in the <a class="text-button" href="/library">library</a> and select <strong>Create virtual card</strong>.</div>
+{% endif %}
 
 <section class="now-grid">
   <article class="hero-player">
@@ -30,7 +36,7 @@
     <div class="hero-copy">
       <span class="state-label"><span class="status-dot{% if not status.playing %} status-dot--quiet{% endif %}"></span><span data-bind="state_label">{{ status.state_label|default('Ready') }}</span></span>
       <h2 class="u-display" data-bind="title">{{ status.title|default('Place a story on the box', true) }}</h2>
-      <p data-bind="track_title">{{ status.track_title|default('Known tags begin where this player left off.', true) }}</p>
+      <p data-bind="track_title">{{ status.track_title|default('Place a known tag on the box.', true) }}</p>
 
       <div class="chapter-progress">
         <div class="progress-labels">
@@ -62,4 +68,5 @@
     <p class="quiet-note">Progress belongs to this player. Another FamilyBox keeps its own place in the same story.</p>
   </aside>
 </section>
+{% endif %}
 {% endblock %}

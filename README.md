@@ -48,6 +48,13 @@ To exercise actual audio on a development machine, install `mpv` and start with:
 FAMILYBOX_AUDIO=mpv ./scripts/dev.sh
 ```
 
+On a development player, import audio in **Library** and choose **Create
+virtual card** on the story page. Open **Now playing** and tap a card to
+play it. **Remove card** pauses playback. Put the same card back to resume,
+even after restarting the player. Switching cards starts chapter one every
+time, including when you return to a card you played earlier. These
+cards are only available with fake hardware and development endpoints enabled.
+
 No phone, internet connection, hosted API, or JavaScript build is needed.
 
 ## Tests and checks
@@ -61,6 +68,14 @@ python -m build
 
 Unit and integration tests use temporary SQLite databases and fake hardware.
 The mpv IPC tests use a fake Unix socket server, so CI does not need speakers.
+
+For the local browser suite, activate the Python environment, make the
+`playwright` package available to Node, and run `node tests/browser/virtual_familybox.cjs`.
+It launches Google Chrome in a temporary profile and runs FamilyBox on a
+random loopback port with its own database, audio and simulated reader. It
+requires an mpv build with AAC and MP3 encoding support. Set
+`FAMILYBOX_MPV_BINARY` if mpv is outside your PATH. The test tracks are
+silent and the test player runs muted.
 
 ## Raspberry Pi
 

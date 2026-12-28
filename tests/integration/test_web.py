@@ -71,6 +71,20 @@ def test_pages_health_and_local_import(settings: Settings) -> None:
         assert (settings.media_dir / content_id / "002.m4b").is_file()
 
 
+def test_web_upload_uses_numeric_filename_order(settings: Settings) -> None:
+    with TestClient(create_app(settings)) as client:
+        detail = client.post(
+            "/library/import",
+            data={"title": "Numbered chapters"},
+            files=[
+                ("audio_files", ("10 End.mp3", b"end", "audio/mpeg")),
+                ("audio_files", ("2 Start.m4b", b"start", "audio/mp4")),
+            ],
+        )
+        assert detail.status_code == 200
+        assert detail.text.index("2 Start") < detail.text.index("10 End")
+
+
 def test_live_uid_clears_on_removal_and_returns_on_rescan(settings: Settings) -> None:
     uid = "04A1B2C3"
     with TestClient(create_app(settings)) as client:
@@ -170,6 +184,68 @@ def test_complete_simulated_player_flow_survives_restart(settings: Settings) -> 
         assert status.paused is False
 
 
+def test_only_the_last_played_card_resumes(settings: Settings) -> None:
+    moon, train, second_moon = "0401", "0402", "0403"
+
+    def place(uid: str) -> None:
+        assert client.post("/api/dev/nfc", data={"uid": uid}).is_success
+        _wait_for(lambda: runtime.player.detected_uid == uid and not runtime.playback.status().paused)
+
+    def remove() -> None:
+        assert client.post("/api/dev/nfc/remove").is_success
+        _wait_for(lambda: runtime.player.detected_uid is None and runtime.playback.status().paused)
+
+    def assert_start(content_id: str) -> None:
+        status = runtime.playback.status()
+        assert status.content_id == content_id
+        assert status.track_index == 0
+        assert status.position_seconds < 1
+
+    with TestClient(create_app(settings)) as client:
+        runtime: FamilyBoxRuntime = client.app.state.runtime
+        a = _import_story(client, "Moon")
+        b = _import_story(client, "Train")
+        for uid, story in [(moon, a), (train, b), (second_moon, a)]:
+            runtime.database.assign_tag(uid, story)
+        place(moon)
+        runtime.playback.next()
+        runtime.playback.seek(12)
+        remove()
+        place(moon)
+        assert runtime.playback.status().track_index == 1
+        assert runtime.playback.status().position_seconds >= 12
+        place(train)
+        assert_start(b)
+        runtime.playback.seek(9)
+        runtime.playback.pause()
+        place(moon)
+        assert_start(a)
+        runtime.playback.next()
+        runtime.playback.seek(7)
+        remove()
+        place(second_moon)
+        assert_start(a)
+        runtime.playback.seek(5)
+        client.post("/api/dev/nfc", data={"uid": "DEADBEEF"})
+        _wait_for(lambda: runtime.player.last_unknown_uid == "DEADBEEF")
+        assert runtime.playback.status().paused
+        place(second_moon)
+        assert runtime.playback.status().position_seconds >= 5
+        remove()
+
+    with TestClient(create_app(settings)) as client:
+        runtime = client.app.state.runtime
+        place(train)
+        assert_start(b)
+        runtime.playback.seek(8)
+        remove()
+
+    with TestClient(create_app(settings)) as client:
+        runtime = client.app.state.runtime
+        place(train)
+        assert runtime.playback.status().position_seconds >= 8
+
+
 def test_edit_unassign_and_delete_workflows(settings: Settings) -> None:
     app = create_app(settings)
     with TestClient(app) as client:
@@ -199,11 +275,60 @@ def test_edit_unassign_and_delete_workflows(settings: Settings) -> None:
         assert not (settings.media_dir / content_id).exists()
 
 
+def test_virtual_cards_follow_library_assignments(settings: Settings) -> None:
+    with TestClient(create_app(settings)) as client:
+        content_id = _import_story(client, "Test story")
+        detail = client.get(f"/library/{content_id}")
+        uid = detail.context["virtual_uid"]
+        assert "Create virtual card" in detail.text
+        client.post("/tags/assign", data={"uid": uid, "content_id": content_id})
+        assert "Create virtual card" not in client.get(f"/library/{content_id}").text
+        shelf = client.get("/now-playing")
+        assert f'data-card="{uid}"' in shelf.text
+        assert "Test story" in shelf.text
+        client.post("/api/dev/nfc", data={"uid": uid})
+        _wait_for(lambda: client.get("/api/status").json()["playback"]["playing"])
+        assert 'aria-pressed="true"' in client.get("/now-playing").text
+        client.post("/api/dev/nfc/remove")
+        _wait_for(lambda: client.get("/api/status").json()["playback"]["paused"])
+        client.post(f"/tags/{uid}/delete")
+        assert "data-card=" not in client.get("/now-playing").text
+
+
+def test_card_actions_are_bound_to_the_selected_story(settings: Settings) -> None:
+    with TestClient(create_app(settings)) as client:
+        runtime: FamilyBoxRuntime = client.app.state.runtime
+        a, b = _import_story(client, "Moon"), _import_story(client, "Train")
+        runtime.database.assign_tag("0401", a)
+        runtime.database.assign_tag("0402", b)
+        client.post("/api/dev/nfc", data={"uid": "0402"})
+        _wait_for(lambda: runtime.playback.current_content_id == b)
+        # An old tab may still show Moon as playing. It must never pause Train.
+        pause = {"uid": "0401", "action": "pause"}
+        assert client.post("/api/dev/nfc", data=pause).json()["action"] == "play"
+        _wait_for(lambda: runtime.playback.current_content_id == a)
+        assert client.post("/api/dev/nfc", data=pause).json()["action"] == "pause"
+        assert runtime.playback.status().paused
+        assert client.post("/api/dev/nfc", data={**pause, "uid": "0101"}).status_code == 409
+        assert runtime.nfc_reader.read_uid() == "0401"
+        client.post(f"/library/{a}/edit", data={"title": "New Moon"})
+        assert client.get("/api/status").json()["playback"]["title"] == "New Moon"
+        client.post(f"/library/{b}/delete")
+        assert runtime.nfc_reader.read_uid() == "0401"
+        client.post(f"/library/{a}/delete")
+        _wait_for(lambda: runtime.player.detected_uid is None)
+        assert runtime.playback.current_content_id is None
+
+
 def test_dev_hardware_endpoints_are_hidden_when_disabled(settings: Settings) -> None:
     disabled = replace(settings, dev_endpoints=False)
     app = create_app(disabled)
     with TestClient(app) as client:
         assert client.post("/api/dev/nfc", data={"uid": "01020304"}).status_code == 404
+        content_id = _import_story(client)
+        client.post("/tags/assign", data={"uid": "01020304", "content_id": content_id})
+        assert "data-shelf" not in client.get("/now-playing").text
+        assert "Create virtual card" not in client.get(f"/library/{content_id}").text
 
 
 def test_pi_hardware_failures_leave_diagnostic_ui_available(
