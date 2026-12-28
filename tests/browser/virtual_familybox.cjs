@@ -16,7 +16,7 @@ Object.assign(env, {
   PYTHONPATH: path.resolve(__dirname, "../../src"),
   FAMILYBOX_ROOT: root, FAMILYBOX_DEV_ENDPOINTS: "true", FAMILYBOX_HARDWARE: "fake",
   FAMILYBOX_MPV_BINARY: wrapper, FAMILYBOX_AUDIO: "mpv", FAMILYBOX_JSON_LOGS: "false",
-  FAMILYBOX_WEB_HOST: "127.0.0.1", FAMILYBOX_LOG_LEVEL: "ERROR", TEST_MPV: mpv,
+  FAMILYBOX_WEB_HOST: "127.0.0.1", FAMILYBOX_LOG_LEVEL: "WARNING", TEST_MPV: mpv,
 });
 fs.writeFileSync(wrapper, '#!/bin/sh\nexec "$TEST_MPV" --no-config --mute=yes --no-video "$@"\n', {mode: 0o700});
 let server, base, browser, page;
@@ -34,7 +34,7 @@ async function start() {
       output += data;
       const started = output.match(/Uvicorn running on (http:\/\/127\.0\.0\.1:\d+)/);
       if (started) { clearTimeout(timeout); resolve(started[1]); }
-      if (/ERROR|Traceback/.test(data)) errors.push(String(data));
+      if (/ERROR|Traceback|unable to read mpv property/.test(data)) errors.push(String(data));
     });
     server.once("exit", () => { clearTimeout(timeout); reject(Error(output)); });
     server.once("error", reject);
@@ -369,6 +369,10 @@ async function suite() {
   await until(async () => (await status()).playback.track_number === 2, "automatic advance", 8000);
   await until(async () => (await status()).playback.completed, "natural end", 8000);
   await until(async () => (await card(c).innerText()).includes("Replay"), "replay label");
+  await delay(2200);
+  const ended = (await status()).playback;
+  assert(ended.completed && ended.paused && !ended.playing && ended.track_number === 2);
+  pass("A finished story stays quiet through another status poll with the card in place");
   atStart(await select(c), "Short test");
   pass("Automatic chapter advance, natural completion and replay with MP3 and M4B");
   await control("toggle");

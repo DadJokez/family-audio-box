@@ -48,6 +48,40 @@ def test_resume_timeout_never_seeks_the_wrong_file(monkeypatch):
     assert call("seek", 10, "absolute+exact") not in command.call_args_list
 
 
+def test_seek_during_chapter_change_waits_for_selected_track(monkeypatch):
+    client = MpvClient()
+    command = Mock()
+    # The requested chapter is 1 while chapter 0 closes. Chapter 1 then
+    # opens but has no playback time until its first frame is ready.
+    properties = Mock(side_effect=[1, 0, 1, None, 1, 0.0])
+    monkeypatch.setattr(client, "command", command)
+    monkeypatch.setattr(client, "get_property", properties)
+    client.next()
+    client.seek(2)
+    assert properties.call_args_list == [
+        call("playlist-pos"),
+        call("playlist-playing-pos"),
+        call("playlist-playing-pos"),
+        call("time-pos"),
+        call("playlist-playing-pos"),
+        call("time-pos"),
+    ]
+    assert command.call_args_list == [
+        call("playlist-next", "weak"),
+        call("seek", 2.0, "absolute+exact"),
+    ]
+
+
+@pytest.mark.parametrize("index", [None, -1])
+def test_seek_with_no_selection_stops_immediately(monkeypatch, index):
+    client = MpvClient()
+    command = Mock(return_value=index)
+    monkeypatch.setattr(client, "command", command)
+    with pytest.raises(MpvCommandError, match="no selected track"):
+        client.seek(5)
+    command.assert_called_once_with("get_property", "playlist-pos")
+
+
 @pytest.fixture
 def socket_path():
     path = Path("/tmp") / f"familybox-test-{uuid4().hex}.sock"
@@ -96,7 +130,8 @@ def test_reuses_one_ipc_connection_for_multiple_commands(socket_path):
     assert thread.is_alive() is False
 
 
-def test_raises_clear_error_when_mpv_rejects_a_command(socket_path):
+@pytest.mark.parametrize("name", ["time-pos", "duration", "eof-reached", "missing"])
+def test_only_per_file_status_can_be_absent_between_tracks(socket_path, name):
     server = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
     server.bind(str(socket_path))
     server.listen(1)
@@ -120,8 +155,11 @@ def test_raises_clear_error_when_mpv_rejects_a_command(socket_path):
     thread.start()
     client = MpvClient(socket_path=socket_path, manage_process=False)
 
-    with pytest.raises(MpvCommandError, match="property unavailable"):
-        client.get_property("missing")
+    if name == "missing":
+        with pytest.raises(MpvCommandError, match="property unavailable"):
+            client.get_property(name)
+    else:
+        assert client.get_property(name) is None
 
     client.close()
     thread.join(timeout=2)
