@@ -20,8 +20,8 @@ a central server, synchronization, or commercial provider integration.
 6. Replacing the last played object resumes this device’s saved position.
    Switching to a different assigned object starts its first chapter at zero,
    including when switching back. An unassigned object leaves the bookmark intact.
-7. The rotary encoder changes volume; its switch and the dedicated buttons are
-   available to the player service.
+7. The rotary encoder adjusts volume up to the device limit. Pressing it
+   toggles mute without pausing.
 8. Previous, play/pause, and next controls work physically and from the web UI.
 9. Progress survives graceful restart and ordinary power cycles.
 10. An unknown UID appears in the administration UI and can be assigned without
@@ -124,20 +124,24 @@ Progress is persisted:
 - at the start of a different card, replacing its old bookmark
 - during graceful shutdown
 
-Periodic UI reads do not write to SQLite.
+The optional sleep timer counts elapsed time on the player through card changes
+and browser disconnects. It can fade the output in the final minute. Expiry
+pauses playback and saves one checkpoint. Finishing a story never loops it.
+Ordinary status reads do not trigger extra progress checkpoints.
 
 ### Web administration
 
 FastAPI and Jinja render four responsive pages with a small local JavaScript
 enhancement layer and no frontend build:
 
-- **Now playing:** title, artwork, track, progress, volume, NFC UID, controls
-- **Library:** upload/import, edit title/artwork, delete, inspect tracks
+- **Now playing** shows track details, mute, volume, transport, NFC state and a sleep timer.
+- **Library** supports import, editing, deletion, track inspection and portable ZIP backups.
 - **NFC tags:** known mappings, last unknown UID, immediate assignment
-- **Device:** identity, hostname/address, disk, version, uptime, hardware state
+- **Device** shows identity, address, storage, software, hardware and the parent volume limit.
 
 The site is expected at `http://familybox-<device>.local` through Avahi. It has
-no V1 authentication and is for a trusted home LAN.
+no account login and is for a trusted home LAN. Changing a configured volume
+limit requires the player's parent PIN.
 
 Web failure must not stop the physical event loops.
 
@@ -154,6 +158,7 @@ Core records:
 - `content_tracks(id, content_id, track_index, title, local_path, metadata)`
 - `tags(uid, content_id, name, created_at)`
 - `last_card(device_id, uid, content_id)` for the one card that can resume
+- `volume_limits(device_id, maximum, pin_salt, pin_hash)` for the optional ceiling
 - `playback_states(device_id, content_id, track_index, position_seconds,
   completed, updated_at)`
 - local NFC observation/app state needed for the most recent unknown tag

@@ -29,7 +29,7 @@ def test_initializes_with_wal_foreign_keys_and_migrations(database):
     assert [
         row["version"]
         for row in connection.execute("SELECT version FROM schema_migrations ORDER BY version")
-    ] == ["0001_initial", "0002_last_card"]
+    ] == ["0001_initial", "0002_last_card", "0003_volume_limit"]
 
 
 def test_content_tracks_are_ordered_and_cascade(database):
@@ -208,5 +208,5 @@ def test_initialization_is_idempotent(tmp_path):
     with Database(path) as reopened:
         assert len(reopened.list_children()) == 1
         assert (
-            reopened.connection.execute("SELECT COUNT(*) FROM schema_migrations").fetchone()[0] == 2
+            reopened.connection.execute("SELECT COUNT(*) FROM schema_migrations").fetchone()[0] == 3
         )

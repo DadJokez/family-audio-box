@@ -7,7 +7,10 @@
     <h1 class="u-display">Stories stored on this box.</h1>
     <p>{{ contents|length }} item{% if contents|length != 1 %}s{% endif %} available without the internet.</p>
   </div>
-  <button class="button button--pop" type="button" data-dialog-open="import-dialog">Import audio</button>
+  <div class="library-actions">
+    <button class="button button--outline" type="button" data-dialog-open="transfer-dialog" aria-haspopup="dialog">Back up &amp; transfer</button>
+    <button class="button button--pop" type="button" data-dialog-open="import-dialog">Import audio</button>
+  </div>
 </header>
 
 {% if contents %}
@@ -38,6 +41,40 @@
   <button class="button button--primary" type="button" data-dialog-open="import-dialog">Choose audio files</button>
 </section>
 {% endif %}
+
+<dialog id="transfer-dialog" class="dialog" aria-labelledby="transfer-heading">
+  <form method="post" action="/library/restore" enctype="multipart/form-data" class="stack-form" data-restore-form>
+    <div class="dialog-head">
+      <div>
+        <span class="u-eyebrow">Library</span>
+        <h2 id="transfer-heading">Back up &amp; transfer</h2>
+      </div>
+      <button class="close-button" type="button" data-dialog-close>Close</button>
+    </div>
+    {% if contents %}
+    <div class="backup-download">
+      <h3>Save a copy</h3>
+      <p class="u-muted">Download the audio, covers, chapter order and card assignments. Keep the ZIP private.</p>
+      <a class="button button--outline" href="/library/backup">Download library ZIP</a>
+    </div>
+    {% endif %}
+    <div class="backup-explanation">
+      <h3>Bring stories to this box</h3>
+      <p class="u-muted">Choose a ZIP from another FamilyBox or a previous backup. Existing stories, cards and listening positions stay as they are.</p>
+    </div>
+    <label class="field">
+      <span>FamilyBox ZIP</span>
+      <input type="file" name="backup" accept=".zip,application/zip" required>
+    </label>
+    <div>
+      <label class="check-line"><input type="checkbox" name="include_cards" aria-describedby="cards-hint"> Also import unused card assignments</label>
+      <p id="cards-hint" class="u-muted">Moving from Mac to Pi? Leave this off and pair your physical cards under NFC tags.</p>
+    </div>
+    <div class="form-actions">
+      <button class="button button--primary" type="submit">Import backup</button>
+    </div>
+  </form>
+</dialog>
 
 <dialog id="import-dialog" class="dialog">
   <form method="post" action="/library/import" enctype="multipart/form-data" class="stack-form" data-upload-form>

@@ -1,9 +1,8 @@
 # FamilyBox
 
 FamilyBox is an open-source, local-first audio player for children. Place an
-NFC-equipped card, toy, or figure on the box and a local story starts where
-that specific player left off. Remove the object to pause; replace it to
-resume.
+NFC-equipped card, toy, or figure on the box to play a local story. Remove it
+to pause and put it back to resume. Switching cards starts chapter one.
 
 The first release targets Raspberry Pi 3 Model A+, PN532 NFC, a MAX98357A I²S
 amplifier, physical playback controls, and a small server-rendered FastAPI
@@ -17,6 +16,8 @@ administration site. It does not emulate or depend on Toniebox.
 - NFC present, removed, and unknown-tag events with debounce
 - Pause-on-removal and resume-on-replacement behavior
 - Device-specific SQLite playback progress, saved at quiet checkpoints
+- Push-to-mute, a parent PIN for the maximum volume, and an optional sleep timer
+- Portable ZIP backups for a single story or the whole local library
 - Fake NFC, buttons, encoder, power monitor, and audio for development/tests
 - Raspberry Pi PN532, GPIO controls, and mpv adapters behind the same interfaces
 - Responsive pages for now playing, library import/edit/delete, tag assignment,
@@ -57,6 +58,49 @@ cards are only available with fake hardware and development endpoints enabled.
 
 No phone, internet connection, hosted API, or JavaScript build is needed.
 
+## Listening and bedtime
+
+- Press the volume knob or use **Mute** to silence the player. The story keeps
+  moving. Press again to restore the last nonzero level. Turning the knob
+  while muted adjusts from zero. To save your place, pause or lift the card.
+- In **Device → Maximum volume**, choose a limit from 1 to 100 and set a
+  4–8 digit parent PIN. Pick a unique PIN for this box. With no limit set,
+  the full range is available. Lowering the limit takes effect immediately.
+  Raising it leaves the volume where it is. The cap applies to the FamilyBox
+  player on this device. The Mac's output volume and amplifier gain still
+  affect how loud the speaker sounds.
+- In **Now playing → Sleep timer**, choose 1–180 minutes. The timer is off
+  by default. With fade enabled, the sound tapers over the last minute.
+  At zero the player pauses, saves the position and clears the timer.
+  Resume manually to hear the rest at your chosen level. An early ending
+  stays finished until you choose to replay it. A timer keeps counting
+  through pauses, card changes and closed tabs. Restarting the player
+  clears it.
+
+## Back up or transfer stories
+
+1. On the source player open **Library → Back up & transfer → Download library
+   ZIP**. For just one book, open its details and choose **Download story ZIP**.
+2. On the Mac, open the destination player's address in a browser. Both
+   players need a version that includes **Back up & transfer**. They can be
+   online at different times. Leave the ZIP intact.
+3. In the destination **Library → Back up & transfer**, select that ZIP and
+   choose **Import backup**. Leave the card checkbox off when moving from
+   virtual cards to physical ones. Present a real card and assign a story
+   on the **NFC tags** page. To reuse the same set of cards on another box,
+   enable the checkbox and lift and replace the card after importing.
+
+The ZIP includes audio, cover images, titles, chapter order, metadata and card
+assignments. Keep it private. The player keeps its own identity, bookmarks,
+last card, volume limit and PIN. Reimporting skips stories with matching IDs
+and keeps existing assignments. Separately uploaded books have different IDs
+even when their titles match. Imports leave playback alone.
+
+Allow space on the source for one temporary ZIP and on the destination for
+the upload and the new audio. If space is tight, transfer one book at a time.
+For a full device recovery, also keep a separate copy of the stopped player's
+media, data and configuration as described in [the architecture notes](docs/architecture.md).
+
 ## Tests and checks
 
 ```sh
@@ -75,7 +119,8 @@ It launches Google Chrome in a temporary profile and runs FamilyBox on a
 random loopback port with its own database, audio and simulated reader. It
 requires an mpv build with AAC and MP3 encoding support. Set
 `FAMILYBOX_MPV_BINARY` if mpv is outside your PATH. The test tracks are
-silent and the test player runs muted.
+silent and the test player runs muted. The suite includes a real one-minute
+fade with the browser tab closed and a ZIP transfer to a second temporary player.
 
 ## Raspberry Pi
 
@@ -143,8 +188,9 @@ update to the microSD card.
 ## Security boundary
 
 V1 is intended for a trusted home network and intentionally has no account
-system. Anyone who can reach the admin page can control playback, import files,
-change assignments, and delete local content. Put untrusted clients on a
+system. The PIN protects changes to the volume limit after first setup.
+Anyone who can reach the admin page can control playback, download or import
+the library, change assignments, and delete local content. Put untrusted clients on a
 separate network or firewall the device until authentication is added.
 
 Physical playback does not depend on the administration site. If Wi-Fi, mDNS,

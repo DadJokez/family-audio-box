@@ -80,6 +80,8 @@ class MpvClient:
             "--force-window=no",
             "--audio-display=no",
             "--keep-open=no",
+            "--loop-file=no",
+            "--loop-playlist=no",
             "--save-position-on-quit=no",
             f"--input-ipc-server={self.socket_path}",
         ]

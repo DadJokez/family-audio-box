@@ -159,6 +159,39 @@ avoids; nevertheless, install current Raspberry Pi OS updates and require a
 patched/backported SQLite before introducing another writing connection or
 process.
 
+### Listening limits and bedtime
+
+On startup, load the per-device ceiling before starting playback. A knob
+press or the browser mute button toggles between zero and a remembered
+nonzero level. Lowering the ceiling clamps both. Changing the ceiling
+requires the existing PIN after setup. Store a separate salt and PBKDF2
+digest for each player. Five failed attempts pause changes for a minute.
+This is a household control. Anyone with local filesystem access still
+controls the player, and the LAN admin site uses plain HTTP.
+
+An optional monotonic deadline belongs to the playback manager. The same
+worker that saves progress wakes for the last minute of a fade, so the
+browser can close without losing the timer. Fading changes output only.
+At expiry the player pauses and checkpoints before restoring the selected
+level. Completion stays latched until an explicit replay. The timer clears
+on process restart.
+
+### Library transfers
+
+The local transfer format is an uncompressed ZIP with a versioned
+`familybox.json` manifest and generated, UUID-relative file names. Audio
+and artwork move in bounded chunks. The export omits local source paths,
+credentials, device identity, the last card and checkpoints. Existing story
+IDs and card UIDs always win on the destination. Importing assignments is
+opt-in. New media is staged under the media root, then renamed into place
+and registered in one short SQLite transaction. Ordinary errors roll back
+new directories. A power loss between rename and commit can leave unreferenced
+folders. A retry refuses to overwrite such a folder.
+
+For full recovery, stop FamilyBox, copy the media and data directories
+together, and retain the device environment file separately. The portable
+ZIP is for restoring stories or moving them to another player.
+
 ### Web adapter
 
 FastAPI routes render Jinja2 templates; a small framework-free script polls
@@ -212,7 +245,9 @@ forcing the process group down.
 | Unknown tag appears | Any | Record last unknown UID for UI; do not destroy current mapping or write the tag. |
 | Play/pause button | Content loaded | Toggle pause/resume. |
 | Next/previous | Queue loaded | Persist the old track transition and load the adjacent track with defined boundary behavior. |
-| Encoder step | Any | Clamp volume to the configured safe range and update mpv; coalesce persistence if volume is stored. |
+| Encoder press | Any | Toggle between zero and the last nonzero volume without pausing playback. Turning the knob while muted adjusts from zero. |
+| Encoder step | Any | Adjust from the current level and clamp to the parent limit. |
+| Sleep timer expires | Playing | Pause, save the current chapter and time, then clear the timer. |
 | Shutdown | Any | Persist active position once, then release resources. |
 
 ## Failure boundaries

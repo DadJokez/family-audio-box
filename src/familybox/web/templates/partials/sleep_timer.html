@@ -1,0 +1,33 @@
+<button class="button button--outline sleep-control" type="button" data-dialog-open="sleep-dialog" aria-haspopup="dialog">
+  <span data-sleep-label>Sleep timer</span> <span class="u-mono" data-countdown></span>
+</button>
+<dialog id="sleep-dialog" class="dialog" aria-labelledby="sleep-heading">
+  <form class="stack-form" data-sleep-form>
+    <div class="dialog-head">
+      <div>
+        <span class="u-eyebrow">Bedtime</span>
+        <h2 id="sleep-heading">Sleep timer</h2>
+      </div>
+      <button type="button" class="close-button" data-dialog-close>Close</button>
+    </div>
+    <div class="sleep-status" data-sleep-status hidden>
+      <span data-sleep-phase>Time left</span>
+      <strong class="u-mono" data-countdown></strong>
+    </div>
+    <p class="u-muted">Playback pauses and saves your place when time is up. The timer keeps running if you switch cards or close this page.</p>
+    <label class="field"><span>Minutes</span>
+      <input type="number" name="minutes" min="1" max="180" required value="{{ status.sleep_minutes or 30 }}" inputmode="numeric">
+    </label>
+    <div class="timer-choices" role="group" aria-label="Quick durations">
+      {% for number in [15, 30, 45, 60] %}
+      <button class="button button--outline" type="button" data-minutes="{{ number }}" aria-pressed="{{ 'true' if number == (status.sleep_minutes or 30) else 'false' }}">{{ number }} min</button>
+      {% endfor %}
+    </div>
+    <label class="check-line"><input type="checkbox" name="fade"{% if not status.sleep_remaining or status.fade_seconds %} checked{% endif %}> Fade out over the last minute</label>
+    <p class="callout callout--error" role="alert" data-sleep-error hidden></p>
+    <div class="form-actions">
+      <button class="button button--outline" type="button" data-cancel-sleep hidden>Cancel timer</button>
+      <button class="button button--primary" type="submit">Start timer</button>
+    </div>
+  </form>
+</dialog>

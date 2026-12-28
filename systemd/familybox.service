@@ -13,6 +13,8 @@ SupplementaryGroups=audio gpio spi
 WorkingDirectory=/opt/familybox
 EnvironmentFile=-/etc/familybox/familybox.env
 Environment=PYTHONUNBUFFERED=1
+# Spool large library uploads on the media drive, away from RAM-backed /tmp.
+Environment=TMPDIR=/srv/familybox/cache
 RuntimeDirectory=familybox
 RuntimeDirectoryMode=0750
 ExecStart=/opt/familybox/.venv/bin/python -m familybox.main

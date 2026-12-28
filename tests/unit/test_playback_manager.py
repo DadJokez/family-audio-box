@@ -103,6 +103,13 @@ def test_navigation_volume_and_status_use_the_persistent_engine():
     assert manager.adjust_volume(80) == 100
     assert manager.adjust_volume(-150) == 0
     assert engine.snapshot().volume == 0
+    assert manager.toggle_mute() == 100
+    assert manager.toggle_mute() == 0
+    assert engine.snapshot().volume == 0
+    assert manager.adjust_volume(5) == 5
+    assert manager.toggle_mute() == 0
+    assert manager.toggle_mute() == 5
+    assert engine.snapshot().volume == 5
     manager.shutdown()
 
 
@@ -377,3 +384,117 @@ def test_pause_persists_cached_state_without_restarting_a_dead_engine():
     assert engine.is_running is False
     assert store.states[("box-a", "book")].position_seconds == 8
     manager.shutdown()
+
+
+def test_volume_ceiling_survives_mute_turns_and_player_recovery():
+    engine = FakePlaybackEngine()
+    manager = PlaybackManager(engine, StateStore(), device_id="box", initial_volume=90)
+    try:
+        manager.set_volume_limit(36)
+        manager.play(playable())
+        assert engine.snapshot().volume == manager.adjust_volume(50) == 36
+        manager.toggle_mute()
+        manager.set_volume_limit(21)
+        assert engine.snapshot().volume == 0
+        assert manager.toggle_mute() == 21
+        manager.set_volume_limit(60)
+        assert manager.status().volume == 21
+        manager.set_volume(90)
+        engine.simulate_crash()
+        assert manager.status().volume == engine.snapshot().volume == 60
+        with pytest.raises(ValueError):
+            manager.set_volume_limit(0)
+        with pytest.raises(ValueError):
+            manager.set_volume_limit(101)
+    finally:
+        manager.shutdown()
+
+
+def test_fade_preserves_knob_level_and_expires_across_cards_and_pause():
+    now = [0.0]
+    engine = FakePlaybackEngine(clock=lambda: now[0])
+    store = StateStore()
+    manager = PlaybackManager(engine, store, device_id="box", clock=lambda: now[0])
+    try:
+        manager.play(playable())
+        manager.set_sleep_timer(120)
+        now[0] = 55
+        assert manager.status().output_volume == 50
+        manager.pause()
+        now[0] = 90
+        status = manager.status()
+        assert status.paused and status.sleep_remaining == 30
+        assert status.output_volume == engine.snapshot().volume == 25
+        assert status.volume == 50
+        manager.play(playable("other"), restart=True)
+        manager.set_volume_limit(40)
+        assert manager.set_volume(80) == 40
+        assert engine.snapshot().volume == 20
+        manager.toggle_mute()
+        assert engine.snapshot().volume == 0
+        assert manager.toggle_mute() == 40
+        now[0] = 105
+        # A replacement engine can restore only a previously observed position.
+        assert manager.status().position_seconds == 15
+        engine.simulate_crash()
+        assert manager.status().output_volume == engine.snapshot().volume == 10
+        now[0] = 120
+        status = manager.status()
+        assert status.paused and not status.completed and status.sleep_remaining == 0
+        assert engine.snapshot().paused and engine.snapshot().volume == 40
+        assert store.states[("box", "other")].position_seconds == 30
+        manager.resume()
+        assert manager.status().position_seconds == 30
+        assert manager.status().output_volume == 40
+    finally:
+        manager.shutdown()
+
+
+def test_cancel_replace_and_natural_end_with_timer():
+    now = [0.0]
+    engine = FakePlaybackEngine(clock=lambda: now[0], track_durations={"/media/002.mp3": 8})
+    manager = PlaybackManager(engine, StateStore(), device_id="box", clock=lambda: now[0])
+    try:
+        manager.play(playable())
+        manager.set_sleep_timer(60)
+        now[0] = 30
+        assert manager.status().output_volume == 25
+        manager.set_sleep_timer(0)
+        assert engine.snapshot().volume == 50
+        assert not manager.status().paused
+        manager.set_sleep_timer(60, fade=False)
+        now[0] = 70
+        assert manager.status().output_volume == 50
+        manager.set_sleep_timer(120)
+        manager.next()
+        now[0] = 100
+        assert manager.status().completed
+        engine.simulate_crash()
+        assert manager.status().completed
+        assert engine.current_source is None
+        now[0] = 191
+        assert manager.status().completed
+        assert engine.snapshot().paused
+        assert manager.status().sleep_remaining == 0
+        with pytest.raises(ValueError):
+            manager.set_sleep_timer(-1)
+    finally:
+        manager.shutdown()
+
+
+def test_sleep_timer_pauses_and_checkpoints_without_any_status_request():
+    engine = FakePlaybackEngine()
+    store = StateStore()
+    manager = PlaybackManager(engine, store, device_id="box", progress_interval_seconds=3600)
+    try:
+        manager.play(playable())
+        manager.set_sleep_timer(1)
+        deadline = time.monotonic() + 3
+        while time.monotonic() < deadline and not store.saved:
+            time.sleep(0.02)
+        assert engine.snapshot().paused
+        assert len(store.saved) == 1
+        assert 0.8 <= store.saved[0].position_seconds < 3
+        assert engine.snapshot().volume == 50
+    finally:
+        manager.shutdown()

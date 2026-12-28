@@ -160,6 +160,11 @@ def test_complete_simulated_player_flow_survives_restart(settings: Settings) -> 
         _wait_for(lambda: runtime.playback.status().track_index == 1)
         runtime.volume.rotate(2)
         _wait_for(lambda: runtime.playback.status().volume == 60)
+        runtime.volume.press()
+        _wait_for(lambda: runtime.playback.status().volume == 0)
+        assert not runtime.playback.status().paused
+        runtime.volume.press()
+        _wait_for(lambda: runtime.playback.status().volume == 60)
         runtime.buttons.press(ButtonAction.PLAY_PAUSE)
         _wait_for(lambda: runtime.playback.status().paused)
         runtime.buttons.press(ButtonAction.PLAY_PAUSE)
@@ -362,3 +367,65 @@ def test_pi_hardware_failures_leave_diagnostic_ui_available(
         assert isinstance(runtime.volume, UnavailableVolumeController)
         assert isinstance(runtime.power_monitor, UnavailablePowerMonitor)
         assert isinstance(runtime.audio_output, UnavailableAudioOutput)
+
+
+def test_parent_limit_controls_browser_and_encoder_across_restart(settings: Settings) -> None:
+    def save(limit: int, pin: str, confirm: str = "") -> str:
+        return client.post(
+            "/device/volume-limit", data={"maximum": limit, "pin": pin, "confirm": confirm}
+        ).text
+
+    def playback() -> dict[str, Any]:
+        return client.get("/api/status").json()["playback"]
+
+    with TestClient(create_app(settings)) as client:
+        runtime = client.app.state.runtime
+        assert playback()["volume_limit"] == 100
+        assert "PINs must match" in save(37, "0284", "0283")
+        assert "4 to 8 digits" in save(37, "abc", "abc")
+        assert playback()["volume_limit"] == 100
+        assert "Volume limit saved" in save(37, "0284", "0284")
+        assert playback()["volume"] == 37
+        assert client.post("/api/volume", data={"volume": 100}).json()["playback"]["volume"] == 37
+        assert "Incorrect parent PIN" in save(80, "9999", "9999")
+        assert playback()["volume_limit"] == 37
+        runtime.volume.rotate(-1)
+        _wait_for(lambda: playback()["volume"] == 32)
+        runtime.volume.rotate(9)
+        # Queue the press behind every detent, including turns at the ceiling.
+        runtime.volume.press()
+        _wait_for(lambda: playback()["volume"] == 0)
+        # A stale browser pressing Mute can never turn the sound back on.
+        assert client.post("/api/controls/mute").json()["playback"]["volume"] == 0
+        assert client.post("/api/controls/unmute").json()["playback"]["volume"] == 37
+        assert client.post("/api/controls/unmute").json()["playback"]["volume"] == 37
+        assert client.post("/api/controls/mute").json()["playback"]["volume"] == 0
+        assert "Volume limit saved" in save(21, "0284")
+        assert client.post("/api/controls/unmute").json()["playback"]["volume"] == 21
+        assert "0284" not in client.get("/device").text
+        assert "0284" not in client.get("/api/status").text
+    with TestClient(create_app(settings)) as client:
+        assert playback()["volume_limit"] == playback()["volume"] == 21
+        assert "Incorrect parent PIN" in save(98, "1234")
+        assert "Volume limit saved" in save(78, "0284")
+        assert playback()["volume"] == 21
+    with TestClient(create_app(replace(settings, device_id="other"))) as client:
+        assert playback()["volume_limit"] == 100
+
+
+def test_timer_start_modify_cancel_and_invalid_requests(settings: Settings) -> None:
+    with TestClient(create_app(settings)) as client:
+        url = "/api/sleep-timer"
+        assert client.get("/api/status").json()["playback"]["sleep_remaining"] == 0
+        state = client.post(url, data={"minutes": 15, "fade": "on"}).json()["playback"]
+        assert 898 <= state["sleep_remaining"] <= 900
+        assert state["fade_seconds"] == 60
+        for minutes in [-1, 181, 1.5, ""]:
+            assert client.post(url, data={"minutes": minutes}).status_code == 422
+        state = client.post(url, data={"minutes": 30}).json()["playback"]
+        assert state["fade_seconds"] == 0
+        assert 1798 <= state["sleep_remaining"] <= 1800
+        assert client.post(url, data={"minutes": 0}).json()["playback"]["sleep_remaining"] == 0
+        assert client.post(url, data={"minutes": 1}).is_success
+    with TestClient(create_app(settings)) as client:
+        assert client.get("/api/status").json()["playback"]["sleep_remaining"] == 0

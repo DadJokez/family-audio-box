@@ -9,6 +9,8 @@
     <span class="u-eyebrow">Now playing</span>
     <h1 class="u-display">The story on this box.</h1>
   </div>
+  {% include "partials/sleep_timer.html" %}
+</header>
   <div class="tag-readout" data-tag-readout>
     <span class="status-dot{% if not nfc.uid %} status-dot--quiet{% endif %}"></span>
     <span>
@@ -16,7 +18,6 @@
       <strong class="u-mono" data-bind="nfc_uid">{{ nfc.uid|default('Waiting for a tag', true) }}</strong>
     </span>
   </div>
-</header>
 {% if cards is defined %}
 <div class="callout">To try a virtual card, open a story in the <a class="text-button" href="/library">library</a> and select <strong>Create virtual card</strong>.</div>
 {% endif %}

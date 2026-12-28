@@ -122,11 +122,11 @@ class PlayerService:
             Button.PREVIOUS: self.playback.previous,
             Button.PLAY_PAUSE: self.playback.toggle_pause,
             Button.NEXT: self.playback.next,
+            Button.VOLUME_PUSH: self.playback.toggle_mute,
         }
         action = actions.get(button)
         if action is not None:
             await asyncio.to_thread(action)
-        # Button.VOLUME_PUSH is intentionally surfaced but unbound in V1.
 
     async def refresh_tag_assignment(self, uid: str | None = None) -> None:
         """Start a newly assigned visible tag without requiring removal."""
@@ -158,12 +158,9 @@ class PlayerService:
                     if event.pressed:
                         await self.handle_event(ButtonPressed(button=Button.VOLUME_PUSH))
                     if event.delta:
-                        current = await asyncio.to_thread(self.playback.status)
-                        desired = min(
-                            100,
-                            max(0, current.volume + event.delta * self.volume_step),
+                        await asyncio.to_thread(
+                            self.playback.adjust_volume, event.delta * self.volume_step
                         )
-                        await self.handle_event(VolumeChanged(value=desired))
                 self.volume_error = None
             except Exception as exc:
                 self.volume_error = str(exc)

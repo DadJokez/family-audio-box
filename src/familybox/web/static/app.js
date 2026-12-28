@@ -23,6 +23,12 @@
   const removeCard = document.querySelector("[data-remove-card]");
   const cardError = document.querySelector("[data-card-error]");
   const controlError = document.querySelector("[data-control-error]");
+  const mute = document.querySelector('[data-action="mute"]');
+  const sleepForm = document.querySelector("[data-sleep-form]");
+  const showMute = (volume) => {
+    mute.dataset.muted = String(volume === 0);
+    mute.textContent = volume === 0 ? "Unmute" : "Mute";
+  };
   const reportError = (element, message) => {
     element.textContent = message;
     element.hidden = false;
@@ -60,9 +66,26 @@
         artwork.textContent = (playback.title || "F")[0];
       }
     }
-    document.querySelectorAll("[data-action]").forEach((button) => {
+    document.querySelectorAll("[data-action]:not([data-action=mute])").forEach((button) => {
       button.disabled = !playback.title;
     });
+  };
+
+  let sleepEnd = 0;
+  let fadeSeconds = 0;
+  const showTimer = () => {
+    const seconds = Math.max(0, Math.ceil((sleepEnd - performance.now()) / 1000));
+    document.querySelectorAll("[data-countdown]").forEach((node) => {
+      node.textContent = seconds ? formatTime(seconds) : "";
+    });
+    const fading = seconds > 0 && seconds <= fadeSeconds;
+    sleepForm.querySelector("[data-sleep-phase]").textContent = fading ? "Fading out" : "Time left";
+    sleepForm.querySelector("[data-sleep-status]").hidden = !seconds;
+    sleepForm.querySelector("[data-cancel-sleep]").hidden = !seconds;
+    sleepForm.querySelector("[type=submit]").textContent = seconds ? "Restart timer" : "Start timer";
+    const trigger = document.querySelector(".sleep-control");
+    trigger.classList.toggle("running", seconds > 0);
+    trigger.querySelector("[data-sleep-label]").textContent = fading ? "Fading out" : "Sleep timer";
   };
 
   const updateStatus = (payload) => {
@@ -74,6 +97,19 @@
     updateDock(playback);
     bindText("play_label", playback.playing ? "Pause" : "Play");
     bindText("state_label", playback.state_label || "Ready");
+    bindText("volume_limit", playback.volume_limit ?? 100);
+    if (!volumeTimer) showMute(playback.volume);
+    if (sleepForm) {
+      sleepEnd = playback.sleep_remaining ? performance.now() + playback.sleep_remaining * 1000 : 0;
+      fadeSeconds = playback.fade_seconds || 0;
+      if (playback.sleep_minutes && !sleepForm.closest("dialog").open) {
+        const minutes = sleepForm.elements.namedItem("minutes");
+        minutes.value = playback.sleep_minutes;
+        minutes.dispatchEvent(new Event("input"));
+        sleepForm.elements.namedItem("fade").checked = fadeSeconds > 0;
+      }
+      showTimer();
+    }
     bindText("track_number", playback.track_number || "—");
     bindText("track_count", playback.track_count ?? 0);
     if (!volumeTimer) bindText("volume", Math.round(playback.volume ?? 50));
@@ -99,12 +135,15 @@
       node.style.width = `${percent}%`;
     });
     document.querySelectorAll("[data-volume]").forEach((node) => {
+      node.max = playback.volume_limit ?? 100;
       if (!volumeTimer) node.value = playback.volume ?? 50;
     });
   };
 
   let requestInFlight = false;
   let volumeTimer;
+  let volumeRequest = Promise.resolve();
+  let pendingVolume;
   let revision = 0;
   const refreshStatus = async () => {
     if (requestInFlight || document.hidden || shelf?.ariaBusy === "true") return;
@@ -176,9 +215,19 @@
   document.querySelectorAll("[data-action]").forEach((button) => {
     button.addEventListener("click", async () => {
       revision++;
+      // Capture the displayed intent even if a knob or another tab just changed it.
+      const action = button === mute && mute.dataset.muted === "true" ? "unmute" : button.dataset.action;
       button.disabled = true;
       try {
-        const response = await fetch(`/api/controls/${button.dataset.action}`, { method: "POST" });
+        if (button === mute) {
+          // Apply a final slider change before muting so unmute restores it.
+          if (pendingVolume) {
+            window.clearTimeout(volumeTimer);
+            pendingVolume();
+          }
+          await volumeRequest;
+        }
+        const response = await fetch(`/api/controls/${action}`, { method: "POST" });
         if (!response.ok) throw new Error();
         updateStatus(await response.json());
         controlError.hidden = true;
@@ -194,13 +243,17 @@
     slider.addEventListener("input", () => {
       revision++;
       bindText("volume", slider.value);
+      showMute(Number(slider.value));
       window.clearTimeout(volumeTimer);
-      const timer = window.setTimeout(async () => {
+      pendingVolume = async () => {
+        pendingVolume = null;
         const data = new FormData();
         data.set("volume", slider.value);
         try {
-          const response = await fetch("/api/volume", { method: "POST", body: data });
-          if (!response.ok) throw new Error();
+          volumeRequest = volumeRequest.then(() =>
+            fetch("/api/volume", { method: "POST", body: data })).catch(() => null);
+          const response = await volumeRequest;
+          if (!response?.ok) throw new Error();
           const state = await response.json();
           if (timer !== volumeTimer) return;
           volumeTimer = null;
@@ -212,10 +265,52 @@
           reportError(controlError, "Volume didn’t change. Try again.");
           await refreshStatus();
         }
-      }, 120);
+      };
+      const timer = window.setTimeout(pendingVolume, 120);
       volumeTimer = timer;
     });
   });
+
+  if (sleepForm) {
+    const minutes = sleepForm.elements.namedItem("minutes");
+    const presets = sleepForm.querySelectorAll("[data-minutes]");
+    const markPreset = () => presets.forEach((choice) => {
+      choice.setAttribute("aria-pressed", String(minutes.value === choice.dataset.minutes));
+    });
+    minutes.addEventListener("input", markPreset);
+    presets.forEach((choice) => choice.addEventListener("click", () => {
+      minutes.value = choice.dataset.minutes;
+      markPreset();
+    }));
+    const setTimer = async (cancel) => {
+      if (sleepForm.ariaBusy === "true") return;
+      sleepForm.ariaBusy = "true";
+      const error = sleepForm.querySelector("[data-sleep-error]");
+      error.hidden = true;
+      const data = new FormData(sleepForm);
+      if (cancel) data.set("minutes", "0");
+      revision++;
+      try {
+        const response = await fetch("/api/sleep-timer", {method: "POST", body: data});
+        if (!response.ok) throw new Error();
+        updateStatus(await response.json());
+        sleepForm.closest("dialog").close();
+      } catch (_) {
+        reportError(error, "The timer didn’t respond. Try again.");
+        await refreshStatus();
+      } finally {
+        sleepForm.ariaBusy = "false";
+      }
+    };
+    sleepForm.addEventListener("submit", (event) => {
+      event.preventDefault();
+      setTimer(false);
+    });
+    sleepForm.querySelector("[data-cancel-sleep]").addEventListener("click", () => setTimer(true));
+    window.setInterval(() => {
+      if (sleepEnd && !document.hidden) showTimer();
+    }, 1000);
+  }
 
   document.querySelectorAll("[data-dialog-open]").forEach((button) => {
     button.addEventListener("click", () => document.getElementById(button.dataset.dialogOpen)?.showModal());
@@ -228,6 +323,19 @@
       if (event.target === dialog) dialog.close();
     });
   });
+
+  const restoreForm = document.querySelector("[data-restore-form]");
+  if (restoreForm) {
+    const submit = restoreForm.querySelector("[type=submit]");
+    restoreForm.addEventListener("submit", () => {
+      submit.disabled = true;
+      submit.textContent = "Importing…";
+    });
+    window.addEventListener("pageshow", () => {
+      submit.disabled = false;
+      submit.textContent = "Import backup";
+    });
+  }
 
   const devForm = document.querySelector("[data-dev-nfc]");
   if (devForm) {

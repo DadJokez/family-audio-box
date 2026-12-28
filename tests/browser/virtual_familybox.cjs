@@ -108,7 +108,8 @@ function atStart(playback, title) {
 }
 async function control(action) {
   const request = page.waitForResponse(base + "/api/controls/" + action);
-  await el('[data-player-dock] [data-action="' + action + '"]').click();
+  const selector = action === "unmute" ? "mute" : action;
+  await el('[data-player-dock] [data-action="' + selector + '"]').click();
   assert((await request).ok());
 }
 async function upload(title, files, cover) {
@@ -160,7 +161,7 @@ async function suite() {
   await button("Cancel").click();
   await button("Import audio").click();
   await page.keyboard.press("Escape");
-  assert(!(await el("dialog").isVisible()));
+  assert(!(await el("#import-dialog").isVisible()));
   pass("Required inputs, Cancel and Escape");
   for (const [audio, art] of [[invalid, null], [long, invalid]]) {
     await upload("Rejected", audio, art);
@@ -401,22 +402,41 @@ async function suite() {
     await go(route);
     for (const width of [320, 390, 600, 768, 1024, 1366]) {
       await page.setViewportSize({width, height: 820});
-      const overflow = await page.evaluate(() => {
+      const overflow = await page.evaluate(async () => {
+        await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
         const bad = [...document.querySelectorAll("button,input,select,nav a,[data-player-dock]")]
           .filter(e => e.getBoundingClientRect().right > innerWidth + 1);
+        const mute = document.querySelector(".mute-control").getBoundingClientRect();
+        const slider = document.querySelector("[data-volume]").getBoundingClientRect();
+        if (slider.width < 75 || (mute.x < slider.right && slider.x < mute.right)) {
+          bad.push(document.querySelector(".mute-control"));
+        }
         return {extra: document.documentElement.scrollWidth - innerWidth, nodes: bad.map(e => e.name || e.textContent.trim().slice(0,18))};
       });
       if (overflow.extra > 1 || overflow.nodes.length) layoutFailures.push({route, width, overflow});
-      if (route === "/library") {
-        await button("Import audio").click();
-        const tooWide = await el("dialog").evaluate(d => d.scrollWidth > d.clientWidth + 1);
-        if (tooWide) layoutFailures.push({route:"import dialog", width});
+      for (const dialog of await el("[data-dialog-open]").all()) {
+        await dialog.click();
+        const tooWide = await el("dialog[open]").evaluate(d => d.scrollWidth > d.clientWidth + 1);
+        if (tooWide) layoutFailures.push({route:await dialog.innerText(), width});
         await page.keyboard.press("Escape");
       }
     }
   }
   assert.deepEqual(layoutFailures, []);
-  pass("Five pages and import dialog fit 320, 390, 600, 768, 1024 and 1366 px");
+  pass("Five pages and import, transfer and sleep dialogs fit 320, 390, 600, 768, 1024 and 1366 px");
+  for (const [width,height] of [[320,568], [640,375], [768,820]]) {
+    await page.setViewportSize({width,height});
+    for (const name of ["maximum", "pin", "confirm"]) {
+      const field = el(`[name=${name}]`);
+      await field.evaluate(input => input.scrollIntoView({block:"center"}));
+      const visible = await field.evaluate(input => {
+        const r = input.getBoundingClientRect();
+        return document.elementFromPoint(r.x + r.width/2, r.y + r.height/2) === input;
+      });
+      assert(visible, `Hidden ${name} input at ${width} × ${height}`);
+    }
+  }
+  pass("Parent controls remain reachable on short phone, landscape and tablet screens");
   await page.setViewportSize({width: 390, height: 844});
   await nav("/library");
   await nav("/tags");
@@ -427,6 +447,177 @@ async function suite() {
   await until(async () => (await status()).playback.track_number === 2, "mobile next");
   await remove();
   pass("Mobile navigation, card, chapter and removal controls");
+  await nav("/device");
+  const saveLimit = async (limit, pin, first = false) => {
+    await el("[name=maximum]").fill(String(limit));
+    await el("[name=pin]").fill(pin);
+    if (first) await el("[name=confirm]").fill(pin);
+    await button("Save limit").click();
+    await el("main > .callout[role=status]").waitFor();
+  };
+  await saveLimit(38, "0082", true);
+  assert.equal((await status()).playback.volume_limit, 38);
+  assert.equal((await status()).playback.volume, 38);
+  assert.equal(await el("[data-volume]").getAttribute("max"), "38");
+  await saveLimit(91, "0000");
+  assert.match(await el("main > .callout[role=status]").innerText(), /Incorrect parent PIN/);
+  assert.equal((await status()).playback.volume_limit, 38);
+  await saveLimit(32, "0082");
+  await stop();
+  await start();
+  await go("/now-playing");
+  assert.equal((await status()).playback.volume, 32);
+  assert.equal(await el("[data-volume]").getAttribute("max"), "32");
+  pass("Parent PIN and maximum volume apply immediately and survive restart");
+  await select(a);
+  await control("mute");
+  assert.equal((await status()).playback.volume, 0);
+  assert(await playing(a));
+  assert(await button("Unmute").isVisible());
+  await control("unmute");
+  assert.equal((await status()).playback.volume, 32);
+  await el("[data-volume]").evaluate(slider => {
+    slider.value = "27";
+    slider.dispatchEvent(new Event("input"));
+    document.querySelector("[data-action=mute]").click();
+  });
+  await until(async () => (await status()).playback.volume === 0, "mute during slider input");
+  await control("unmute");
+  assert.equal((await status()).playback.volume, 27);
+  await el("[data-volume]").press("End");
+  await until(async () => (await status()).playback.volume === 32, "slider at ceiling");
+  pass("Mobile mute restores the capped level without pausing");
+  const timer = el(".sleep-control");
+  await timer.click();
+  await button("15 min").click();
+  await el("[name=fade]").uncheck();
+  await button("Start timer").click();
+  await el("#sleep-dialog").waitFor({state:"hidden"});
+  assert.equal((await status()).playback.fade_seconds, 0);
+  await page.reload();
+  await until(async () => /1[45]:/.test(await timer.innerText()), "reloaded timer");
+  await timer.click();
+  assert.equal(await el("[name=minutes]").inputValue(), "15");
+  assert(!(await el("[name=fade]").isChecked()));
+  await button("Cancel timer").click();
+  await el("#sleep-dialog").waitFor({state:"hidden"});
+  assert.equal((await status()).playback.sleep_remaining, 0);
+  assert(await playing(a));
+  await remove();
+  pass("Mobile timer presets, fade option, reload and cancellation");
+
+  await nav("/library");
+  await upload("Bedtime", [silentTrack("Night.mp3", 100)]);
+  const night = await createCard();
+  await nav("/now-playing");
+  atStart(await select(night), "Bedtime");
+  await timer.click();
+  await el("[name=minutes]").fill("1");
+  await el("[name=fade]").check();
+  await button("Start timer").click();
+  await el("#sleep-dialog").waitFor({state:"hidden"});
+  assert.equal((await status()).playback.fade_seconds, 60);
+  await page.close();
+  // Observe mpv directly so HTTP status polling cannot accidentally drive the timer.
+  const playerState = () => JSON.parse(execFileSync("python", ["-c", `
+import json, sys
+from familybox.playback.mpv import MpvClient
+with MpvClient(manage_process=False, socket_path=sys.argv[1]) as client:
+    print(json.dumps([client.get_property(k) for k in ("volume", "pause", "time-pos")]))
+`, path.join(root, "cache/mpv.sock")], {cwd:root, env, encoding:"utf8"}));
+  const startTime = Date.now();
+  let previousLevel = 33;
+  for (const elapsed of [5, 30, 54]) {
+    await delay(Math.max(0, elapsed*1000 - (Date.now()-startTime)));
+    const [level, paused] = playerState();
+    assert(!paused && level > 0 && level < previousLevel);
+    assert(Math.abs(level - (60-elapsed)*32/60) < 3);
+    console.log("Fade at", elapsed, "seconds:", level);
+    previousLevel = level;
+  }
+  await delay(Math.max(0, 62000 - (Date.now()-startTime)));
+  const [level, timerPaused, position] = playerState();
+  assert(timerPaused && level === 32 && position >= 59 && position < 64);
+  pass("One-minute fade and pause in real mpv while the browser tab is closed");
+  page = await context.newPage();
+  await go("/now-playing");
+  const asleep = (await status()).playback;
+  assert(asleep.paused && !asleep.completed && asleep.sleep_remaining === 0);
+  const wake = await select(night);
+  assert(wake.playing && Math.abs(wake.position_seconds - position) < 1);
+  await remove();
+  pass("Timer expiry saves the story position and manual resume stays within the limit");
+  const download = async (label, filename) => {
+    const pending = page.waitForEvent("download");
+    await page.getByRole("link", {name:label}).click();
+    const file = await pending;
+    assert.equal(file.suggestedFilename(), filename);
+    const destination = path.join(root, filename);
+    await file.saveAs(destination);
+    assert(fs.statSync(destination).size > 1000);
+    return destination;
+  };
+  const transfer = async (file, includeCards = false) => {
+    await button("Back up & transfer").click();
+    await el("[name=backup]").setInputFiles(file);
+    assert(!(await el("[name=include_cards]").isChecked()));
+    if (includeCards) await el("[name=include_cards]").check();
+    await button("Import backup").click();
+    await el("#transfer-dialog").waitFor({state:"hidden"});
+    return el("main > .callout[role=status]").innerText();
+  };
+  await go(moonPath);
+  const storyZip = await download("Download story ZIP", "FamilyBox-story.zip");
+  await nav("/library");
+  await button("Back up & transfer").click();
+  const libraryZip = await download("Download library ZIP", "FamilyBox-library.zip");
+  await page.keyboard.press("Escape");
+  assert(fs.statSync(libraryZip).size > fs.statSync(storyZip).size);
+  pass("Download an individual story and the complete library");
+  await page.close();
+  await stop();
+  // A second independent player uses the standard Pi UI with simulated hardware.
+  env.FAMILYBOX_ROOT = path.join(root, "destination");
+  env.FAMILYBOX_DEVICE_ID = "destination";
+  env.FAMILYBOX_DEV_ENDPOINTS = "false";
+  await start();
+  page = await context.newPage();
+  await page.setViewportSize({width:390, height:844});
+  await go("/library");
+  assert.equal(await el(".library-card").count(), 0);
+  assert.match(await transfer(invalid), /intact FamilyBox ZIP/);
+  assert.equal(await el(".library-card").count(), 0);
+  assert.match(await transfer(storyZip), /Added 1 story and 0 card assignments/);
+  assert.equal(await el(".library-card").count(), 1);
+  assert(await el(".library-card img").evaluate(img => img.complete && img.naturalWidth > 0));
+  await el(".library-card").click();
+  assert.deepEqual(await el(".track-list strong").allTextContents(), ["01 Opening", "02 Ending"]);
+  assert.equal(await button("Create virtual card").count(), 0);
+  assert.equal((await status()).playback.volume_limit, 100);
+  await nav("/library");
+  assert.match(await transfer(libraryZip), /Added 2 stories and 0 card assignments. Skipped 1 existing story/);
+  assert.equal(await el(".library-card").count(), 3);
+  await nav("/tags");
+  assert.equal(await el(".tag-row").count(), 0);
+  pass("Transfer to an independent player with cover, chapters and separate card and volume settings");
+  await nav("/library");
+  assert.match(await transfer(libraryZip, true), /Added 0 stories and 3 card assignments/);
+  assert.match(await transfer(libraryZip, true), /Added 0 stories and 0 card assignments/);
+  await nav("/tags");
+  assert.equal(await el(".tag-table form").count(), 3);
+  assert.equal((await status()).playback.content_id, null);
+  pass("Repeated imports skip existing items, support optional card restore and never autoplay");
+  await page.close();
+  await stop();
+  env.FAMILYBOX_DEV_ENDPOINTS = "true";
+  await start();
+  page = await context.newPage();
+  await go("/now-playing");
+  atStart(await select(a), moon);
+  await control("next");
+  await until(async () => (await status()).playback.track_number === 2, "imported chapter two");
+  await remove();
+  pass("Restored cards and chapter playback work after a restart");
   assert.deepEqual(errors, []);
   pass("No uncaught JavaScript errors, server exceptions or unexpected HTTP errors");
 }
