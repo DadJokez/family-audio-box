@@ -10,6 +10,32 @@
   <span class="device-health"><span class="status-dot{% if not device.hardware_ok %} status-dot--warn{% endif %}"></span>{{ 'Ready' if device.hardware_ok else 'Needs attention' }}</span>
 </header>
 
+<section class="card listening-limit" id="volume-limit" aria-labelledby="limit-title">
+  <div class="setting-heading">
+    <div>
+      <span class="u-eyebrow">Parent controls</span>
+      <h2 id="limit-title">Maximum volume</h2>
+    </div>
+    <span class="u-mono">Current limit <strong data-bind="volume_limit">{{ status.volume_limit }}</strong>%</span>
+  </div>
+  <p>This sets the loudest level the knob and browser can reach on this box.
+    {% if pin_set %}Enter your parent PIN to change it.{% else %}Choose a PIN just for this box. You’ll need it to change the limit.{% endif %}</p>
+  <form class="limit-form" method="post" action="/device/volume-limit" autocomplete="off">
+    <label class="field"><span>Limit (%)</span>
+      <input type="number" name="maximum" inputmode="numeric" min="1" max="100" required value="{{ status.volume_limit }}">
+    </label>
+    <label class="field"><span>{{ 'Parent PIN' if pin_set else 'New parent PIN' }}</span>
+      <input type="password" name="pin" inputmode="numeric" required pattern="[0-9]{4,8}" placeholder="4–8 digits" maxlength="8" autocomplete="off">
+    </label>
+    {% if not pin_set %}
+    <label class="field"><span>Confirm PIN</span>
+      <input type="password" name="confirm" inputmode="numeric" required pattern="[0-9]{4,8}" maxlength="8" autocomplete="off">
+    </label>
+    {% endif %}
+    <button class="button button--pop" type="submit">Save limit</button>
+  </form>
+</section>
+
 <section class="metric-grid">
   <article class="metric metric--hero"><span>Disk available</span><strong class="u-display">{{ device.disk_free }}</strong><small>{{ device.disk_used_percent }}% used</small></article>
   <article class="metric"><span>Uptime</span><strong>{{ device.uptime }}</strong><small>Since last boot</small></article>

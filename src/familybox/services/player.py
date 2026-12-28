@@ -158,12 +158,9 @@ class PlayerService:
                     if event.pressed:
                         await self.handle_event(ButtonPressed(button=Button.VOLUME_PUSH))
                     if event.delta:
-                        current = await asyncio.to_thread(self.playback.status)
-                        desired = min(
-                            100,
-                            max(0, current.volume + event.delta * self.volume_step),
+                        await asyncio.to_thread(
+                            self.playback.adjust_volume, event.delta * self.volume_step
                         )
-                        await self.handle_event(VolumeChanged(value=desired))
                 self.volume_error = None
             except Exception as exc:
                 self.volume_error = str(exc)

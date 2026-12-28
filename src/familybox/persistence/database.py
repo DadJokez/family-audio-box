@@ -415,6 +415,28 @@ class Database:
             ).fetchall()
         return [_unknown_tag_from_row(row) for row in rows]
 
+    def get_volume_limit(self, device_id: str) -> tuple[int, bytes, bytes] | None:
+        with self._lock:
+            row = self.connection.execute(
+                "SELECT maximum, pin_salt, pin_hash FROM volume_limits WHERE device_id = ?",
+                (device_id,),
+            ).fetchone()
+        return (row["maximum"], row["pin_salt"], row["pin_hash"]) if row else None
+
+    def save_volume_limit(self, device_id: str, maximum: int, salt: bytes, digest: bytes) -> None:
+        with self.transaction() as connection:
+            connection.execute(
+                """
+                INSERT INTO volume_limits (device_id, maximum, pin_salt, pin_hash)
+                VALUES (?, ?, ?, ?)
+                ON CONFLICT(device_id) DO UPDATE SET
+                    maximum = excluded.maximum,
+                    pin_salt = excluded.pin_salt,
+                    pin_hash = excluded.pin_hash
+                """,
+                (device_id, maximum, salt, digest),
+            )
+
     def get_last_card(self, device_id: str) -> tuple[str, str] | None:
         with self._lock:
             row = self.connection.execute(

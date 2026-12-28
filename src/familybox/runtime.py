@@ -39,6 +39,7 @@ from familybox.playback.fake import FakePlaybackEngine
 from familybox.playback.manager import PlaybackEngine, PlaybackManager
 from familybox.playback.mpv import MpvClient
 from familybox.services.nfc import NfcService
+from familybox.services.parent_controls import ParentControls
 from familybox.services.player import PlayerService
 
 logger = logging.getLogger(__name__)
@@ -52,6 +53,7 @@ class FamilyBoxRuntime:
     database: Database
     local_content: LocalContentProvider
     playback: PlaybackManager
+    parent_controls: ParentControls
     nfc: NfcService
     player: PlayerService
     nfc_reader: NfcReader
@@ -81,6 +83,7 @@ class FamilyBoxRuntime:
             # Keep the web UI available for bench diagnosis. The mpv engine
             # reports its own startup/playback errors independently.
             logger.exception("audio output is not ready")
+        self.parent_controls.load()
         await self.player.start()
         self._started = True
         logger.info(
@@ -183,6 +186,7 @@ def build_runtime(settings: Settings) -> FamilyBoxRuntime:
         database=database,
         local_content=local_content,
         playback=playback,
+        parent_controls=ParentControls(database, playback),
         nfc=nfc,
         player=player,
         nfc_reader=nfc_reader,

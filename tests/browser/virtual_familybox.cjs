@@ -427,6 +427,106 @@ async function suite() {
   await until(async () => (await status()).playback.track_number === 2, "mobile next");
   await remove();
   pass("Mobile navigation, card, chapter and removal controls");
+  await nav("/device");
+  const saveLimit = async (limit, pin, first = false) => {
+    await el("[name=maximum]").fill(String(limit));
+    await el("[name=pin]").fill(pin);
+    if (first) await el("[name=confirm]").fill(pin);
+    await button("Save limit").click();
+    await el("main > .callout[role=status]").waitFor();
+  };
+  await saveLimit(38, "0082", true);
+  assert.equal((await status()).playback.volume_limit, 38);
+  assert.equal((await status()).playback.volume, 38);
+  assert.equal(await el("[data-volume]").getAttribute("max"), "38");
+  await saveLimit(91, "0000");
+  assert.match(await el("main > .callout[role=status]").innerText(), /Incorrect parent PIN/);
+  assert.equal((await status()).playback.volume_limit, 38);
+  await saveLimit(32, "0082");
+  await stop();
+  await start();
+  await go("/now-playing");
+  assert.equal((await status()).playback.volume, 32);
+  assert.equal(await el("[data-volume]").getAttribute("max"), "32");
+  pass("Parent PIN and maximum volume apply immediately and survive restart");
+  await select(a);
+  await control("mute");
+  assert.equal((await status()).playback.volume, 0);
+  assert(await playing(a));
+  assert(await button("Unmute").isVisible());
+  await control("mute");
+  assert.equal((await status()).playback.volume, 32);
+  await el("[data-volume]").evaluate(slider => {
+    slider.value = "27";
+    slider.dispatchEvent(new Event("input"));
+    document.querySelector("[data-action=mute]").click();
+  });
+  await until(async () => (await status()).playback.volume === 0, "mute during slider input");
+  await control("mute");
+  assert.equal((await status()).playback.volume, 27);
+  await el("[data-volume]").press("End");
+  await until(async () => (await status()).playback.volume === 32, "slider at ceiling");
+  pass("Mobile mute restores the capped level without pausing");
+  const timer = el(".sleep-control");
+  await timer.click();
+  await button("15 min").click();
+  await el("[name=fade]").uncheck();
+  await button("Start timer").click();
+  await el("#sleep-dialog").waitFor({state:"hidden"});
+  assert.equal((await status()).playback.fade_seconds, 0);
+  await page.reload();
+  await until(async () => /1[45]:/.test(await timer.innerText()), "reloaded timer");
+  await timer.click();
+  assert.equal(await el("[name=minutes]").inputValue(), "15");
+  assert(!(await el("[name=fade]").isChecked()));
+  await button("Cancel timer").click();
+  await el("#sleep-dialog").waitFor({state:"hidden"});
+  assert.equal((await status()).playback.sleep_remaining, 0);
+  assert(await playing(a));
+  await remove();
+  pass("Mobile timer presets, fade option, reload and cancellation");
+
+  await nav("/library");
+  await upload("Bedtime", [silentTrack("Night.mp3", 100)]);
+  const night = await createCard();
+  await nav("/now-playing");
+  atStart(await select(night), "Bedtime");
+  await timer.click();
+  await el("[name=minutes]").fill("1");
+  await el("[name=fade]").check();
+  await button("Start timer").click();
+  await el("#sleep-dialog").waitFor({state:"hidden"});
+  assert.equal((await status()).playback.fade_seconds, 60);
+  await page.close();
+  // Observe mpv directly so HTTP status polling cannot accidentally drive the timer.
+  const playerState = () => JSON.parse(execFileSync("python", ["-c", `
+import json, sys
+from familybox.playback.mpv import MpvClient
+with MpvClient(manage_process=False, socket_path=sys.argv[1]) as client:
+    print(json.dumps([client.get_property(k) for k in ("volume", "pause", "time-pos")]))
+`, path.join(root, "cache/mpv.sock")], {cwd:root, env, encoding:"utf8"}));
+  const startTime = Date.now();
+  let previousLevel = 33;
+  for (const elapsed of [5, 30, 54]) {
+    await delay(Math.max(0, elapsed*1000 - (Date.now()-startTime)));
+    const [level, paused] = playerState();
+    assert(!paused && level > 0 && level < previousLevel);
+    assert(Math.abs(level - (60-elapsed)*32/60) < 3);
+    console.log("Fade at", elapsed, "seconds:", level);
+    previousLevel = level;
+  }
+  await delay(Math.max(0, 62000 - (Date.now()-startTime)));
+  const [level, timerPaused, position] = playerState();
+  assert(timerPaused && level === 32 && position >= 59 && position < 64);
+  pass("One-minute fade and pause in real mpv while the browser tab is closed");
+  page = await context.newPage();
+  await go("/now-playing");
+  const asleep = (await status()).playback;
+  assert(asleep.paused && !asleep.completed && asleep.sleep_remaining === 0);
+  const wake = await select(night);
+  assert(wake.playing && Math.abs(wake.position_seconds - position) < 1);
+  await remove();
+  pass("Timer expiry saves the story position and manual resume stays within the limit");
   assert.deepEqual(errors, []);
   pass("No uncaught JavaScript errors, server exceptions or unexpected HTTP errors");
 }

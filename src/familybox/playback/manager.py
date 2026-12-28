@@ -3,7 +3,10 @@
 from __future__ import annotations
 
 import logging
+import math
 import threading
+import time
+from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from typing import Any, Protocol
@@ -66,6 +69,11 @@ class PlaybackStatus:
     paused: bool
     volume: int
     completed: bool
+    volume_limit: int
+    output_volume: float
+    sleep_remaining: int
+    sleep_minutes: int
+    fade_seconds: int
 
 
 class PlaybackManager:
@@ -79,6 +87,7 @@ class PlaybackManager:
         device_id: str,
         progress_interval_seconds: float = 60.0,
         initial_volume: int = 50,
+        clock: Callable[[], float] = time.monotonic,
     ) -> None:
         if not device_id:
             raise ValueError("device_id is required for device-specific progress")
@@ -89,8 +98,14 @@ class PlaybackManager:
         self.state_store = state_store
         self.device_id = device_id
         self.progress_interval_seconds = progress_interval_seconds
+        self._volume_limit = 100
         self._volume = self._clamp_volume(initial_volume)
-        self._last_nonzero_volume = self._volume
+        self._last_nonzero_volume = self._volume or 50
+        self._output_volume = float(self._volume)
+        self._clock = clock
+        self._sleep_deadline: float | None = None
+        self._sleep_minutes = 0
+        self._fade_seconds = 0
 
         self._current: PlayableContent | None = None
         self._track_index = 0
@@ -101,7 +116,7 @@ class PlaybackManager:
         self._started = False
         self._closed = False
         self._lock = threading.RLock()
-        self._stop_worker = threading.Event()
+        self._wake = threading.Condition(self._lock)
         self._worker: threading.Thread | None = None
 
     @property
@@ -117,11 +132,11 @@ class PlaybackManager:
                 self._recover_engine_locked()
                 return
             self.engine.start()
-            self.engine.set_volume(self._volume)
+            self._apply_volume_locked(self._volume, force=True)
             self._started = True
             self._worker = threading.Thread(
-                target=self._persistence_worker,
-                name="familybox-progress",
+                target=self._playback_worker,
+                name="familybox-playback",
                 daemon=True,
             )
             self._worker.start()
@@ -173,9 +188,9 @@ class PlaybackManager:
         with self._lock:
             if self._current is None:
                 return
-            self._paused = True
             if self.engine.is_running:
                 self.engine.pause()
+            self._paused = True
             self._persist_locked(recover_engine=False)
 
     def resume(self) -> None:
@@ -310,7 +325,7 @@ class PlaybackManager:
         with self._lock:
             self.start()
             level = self._clamp_volume(value)
-            self.engine.set_volume(level)
+            self._apply_volume_locked(level)
             self._volume = level
             if level:
                 self._last_nonzero_volume = level
@@ -324,12 +339,60 @@ class PlaybackManager:
         with self._lock:
             return self.set_volume(self._volume + delta)
 
-    @staticmethod
-    def _clamp_volume(value: int | float) -> int:
-        return round(min(100.0, max(0.0, float(value))))
+    def _clamp_volume(self, value: int | float) -> int:
+        return round(min(self._volume_limit, max(0.0, float(value))))
+
+    def set_volume_limit(self, maximum: int) -> None:
+        if not 1 <= maximum <= 100:
+            raise ValueError("Choose a volume limit from 1 to 100.")
+        with self._lock:
+            level = min(self._volume, maximum)
+            self._apply_volume_locked(level)
+            self._volume = level
+            self._last_nonzero_volume = min(self._last_nonzero_volume, maximum)
+            self._volume_limit = maximum
+
+    def set_sleep_timer(self, seconds: int, *, fade: bool = True) -> None:
+        """One wall-clock timer for the whole player. Zero cancels it."""
+        if not 0 <= seconds <= 180 * 60:
+            raise ValueError("Choose a sleep timer of up to 180 minutes.")
+        with self._lock:
+            self.start()
+            self._sleep_deadline = self._clock() + seconds if seconds else None
+            self._sleep_minutes = math.ceil(seconds / 60)
+            self._fade_seconds = min(seconds, 60) if fade else 0
+            self._wake.notify()
+            self._apply_volume_locked(self._volume)
+
+    def _remaining_locked(self) -> float:
+        if self._sleep_deadline is None:
+            return 0.0
+        return max(0.0, self._sleep_deadline - self._clock())
+
+    def _apply_volume_locked(self, level: int, *, force: bool = False) -> None:
+        # Fade the output only. The knob level and mute memory stay independent.
+        output = float(level)
+        if self._fade_seconds:
+            output *= min(1.0, self._remaining_locked() / self._fade_seconds)
+        if force or (self._started and self.engine.is_running and output != self._output_volume):
+            self.engine.set_volume(output)
+        self._output_volume = output
+
+    def _tick_sleep_locked(self) -> None:
+        if self._sleep_deadline is None:
+            return
+        if not self._remaining_locked():
+            # Restore the chosen level only after the engine is quiet.
+            if self._current is not None and not self._paused:
+                self.pause()
+            self._sleep_deadline = None
+            self._sleep_minutes = 0
+            self._fade_seconds = 0
+        self._apply_volume_locked(self._volume)
 
     def status(self) -> PlaybackStatus:
         with self._lock:
+            self._tick_sleep_locked()
             if self._current is None:
                 return PlaybackStatus(
                     content_id=None,
@@ -343,6 +406,11 @@ class PlaybackManager:
                     paused=True,
                     volume=self._volume,
                     completed=False,
+                    volume_limit=self._volume_limit,
+                    output_volume=self._output_volume,
+                    sleep_remaining=math.ceil(self._remaining_locked()),
+                    sleep_minutes=self._sleep_minutes,
+                    fade_seconds=self._fade_seconds,
                 )
             self._recover_engine_locked()
             self._refresh_position_locked()
@@ -361,6 +429,11 @@ class PlaybackManager:
                 paused=self._paused,
                 volume=self._volume,
                 completed=self._completed,
+                volume_limit=self._volume_limit,
+                output_volume=self._output_volume,
+                sleep_remaining=math.ceil(self._remaining_locked()),
+                sleep_minutes=self._sleep_minutes,
+                fade_seconds=self._fade_seconds,
             )
 
     def persist(self) -> PlaybackState | None:
@@ -449,10 +522,13 @@ class PlaybackManager:
             extra={"content_id": self.current_content_id},
         )
         self.engine.start()
-        self.engine.set_volume(self._volume)
-        if self._current is None:
+        # Never replay a finished queue or emit a split second of audio while
+        # restoring a player that was paused (including by the sleep timer).
+        if self._current is None or self._completed:
+            self._apply_volume_locked(self._volume, force=True)
             return
 
+        self._apply_volume_locked(0 if self._paused else self._volume, force=True)
         ordered_tracks = sorted(self._current.tracks, key=lambda track: track.track_index)
         self.engine.load_playlist(
             [track.source for track in ordered_tracks],
@@ -461,6 +537,7 @@ class PlaybackManager:
         )
         if self._paused:
             self.engine.pause()
+            self._apply_volume_locked(self._volume)
         else:
             self.engine.resume()
 
@@ -496,23 +573,37 @@ class PlaybackManager:
             return default
         return default if value is None else value
 
-    def _persistence_worker(self) -> None:
-        while not self._stop_worker.wait(self.progress_interval_seconds):
-            try:
-                with self._lock:
-                    completion_needs_save = self._completed and not self._completion_persisted
-                    if self._current is not None and (not self._paused or completion_needs_save):
-                        self._persist_locked()
-            except Exception:
-                # A transient persistence failure must never kill physical
-                # playback.  The next interval/pause/shutdown will retry.
-                logger.exception("periodic playback progress persistence failed")
+    def _playback_worker(self) -> None:
+        # Keep the normal checkpoint cadence. Wake more often only during a fade.
+        next_save = time.monotonic() + self.progress_interval_seconds
+        with self._wake:
+            while not self._closed:
+                try:
+                    self._tick_sleep_locked()
+                except Exception:
+                    logger.exception("sleep timer update failed")
+                    self._wake.wait(0.5)
+                    continue
+                if time.monotonic() >= next_save:
+                    next_save = time.monotonic() + self.progress_interval_seconds
+                    try:
+                        completion_needs_save = self._completed and not self._completion_persisted
+                        if self._current is not None and (not self._paused or completion_needs_save):
+                            self._persist_locked()
+                    except Exception:
+                        logger.exception("periodic playback progress persistence failed")
+                delay = next_save - time.monotonic()
+                if self._sleep_deadline is not None:
+                    remaining = self._remaining_locked()
+                    until_fade = remaining - self._fade_seconds
+                    delay = min(delay, until_fade if until_fade > 0 else min(remaining, 0.25))
+                self._wake.wait(max(0, delay))
 
     def shutdown(self) -> None:
         with self._lock:
             if self._closed:
                 return
-            self._stop_worker.set()
+            self._wake.notify()
             # A dead player has no newer observable position. Save the latest
             # cached state without restarting mpv during graceful shutdown.
             self._persist_locked(recover_engine=False)

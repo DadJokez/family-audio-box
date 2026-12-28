@@ -25,8 +25,9 @@
     <button class="icon-control" type="button" data-action="next" aria-label="Next track">Next</button>
   </div>
   <div class="dock-volume">
-    <label for="dock-volume">Volume <span class="u-mono" data-bind="volume">{{ player.volume|default(50) }}</span></label>
-    <input id="dock-volume" type="range" min="0" max="100" step="1" value="{{ player.volume|default(50) }}" data-volume>
+    <label for="dock-volume">Volume <span class="u-mono"><span data-bind="volume">{{ player.volume|default(50) }}</span> / <span data-bind="volume_limit">{{ player.volume_limit|default(100) }}</span></span></label>
+    <button class="mute-control" type="button" data-action="mute">{{ 'Unmute' if player.volume == 0 else 'Mute' }}</button>
+    <input id="dock-volume" type="range" min="0" max="{{ player.volume_limit|default(100) }}" step="1" value="{{ player.volume|default(50) }}" data-volume>
   </div>
   <div class="dock-time u-mono">
     <span data-bind="position_label">{{ player.position_label|default('0:00') }}</span>

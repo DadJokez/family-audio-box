@@ -39,6 +39,7 @@ from familybox.hardware.interfaces import (
 )
 from familybox.persistence.database import Database
 from familybox.playback.manager import PlaybackManager, PlaybackStatus
+from familybox.services.parent_controls import ParentControls
 
 
 class PlayerServiceView(Protocol):
@@ -59,6 +60,7 @@ class FamilyBoxRuntimeView(Protocol):
     database: Database
     local_content: LocalContentProvider
     playback: PlaybackManager
+    parent_controls: ParentControls
     nfc: NfcServiceView
     player: PlayerServiceView
     nfc_reader: NfcReader
@@ -78,6 +80,7 @@ _NOTICES: dict[str, tuple[str, str]] = {
     "deleted": ("success", "The local content was removed."),
     "assigned": ("success", "The tag is assigned and works immediately."),
     "unassigned": ("success", "The tag assignment was removed."),
+    "limit": ("success", "Volume limit saved on this player."),
 }
 
 
@@ -309,12 +312,37 @@ def create_web_app(*, lifespan: Lifespan | None = None) -> FastAPI:
         runtime = _runtime(request)
         context = await _base_context(request, runtime, active_page="device")
         context["device"] = _device_view(runtime)
+        context["pin_set"] = runtime.parent_controls.configured
         context["dev_endpoints"] = _virtual_reader(runtime)
         return templates.TemplateResponse(
             request=request,
             name="device.html",
             context=context,
         )
+
+    @app.post("/device/volume-limit")
+    async def volume_limit(
+        request: Request,
+        maximum: Annotated[int, Form(ge=1, le=100)],
+        pin: Annotated[str, Form()] = "",
+        confirm: Annotated[str, Form()] = "",
+    ) -> RedirectResponse:
+        runtime = _runtime(request)
+        try:
+            await asyncio.to_thread(runtime.parent_controls.save, maximum, pin, confirm)
+        except ValueError as exc:
+            return _error_redirect("/device", exc)
+        return RedirectResponse("/device?notice=limit", status_code=303)
+
+    @app.post("/api/sleep-timer", response_class=JSONResponse)
+    async def sleep_timer(
+        request: Request,
+        minutes: Annotated[int, Form(ge=0, le=180)],
+        fade: Annotated[bool, Form()] = False,
+    ) -> dict[str, Any]:
+        runtime = _runtime(request)
+        await asyncio.to_thread(runtime.playback.set_sleep_timer, minutes * 60, fade=fade)
+        return await api_status(request)
 
     @app.get("/api/status", response_class=JSONResponse)
     async def api_status(request: Request) -> dict[str, Any]:
@@ -333,6 +361,7 @@ def create_web_app(*, lifespan: Lifespan | None = None) -> FastAPI:
             "pause": runtime.playback.pause,
             "next": runtime.playback.next,
             "previous": runtime.playback.previous,
+            "mute": runtime.playback.toggle_mute,
         }
         control = controls.get(action)
         if control is None:
@@ -465,6 +494,11 @@ async def _playback_view(runtime: FamilyBoxRuntimeView) -> dict[str, Any]:
         "completed": status.completed,
         "state_label": state_label,
         "volume": status.volume,
+        "volume_limit": status.volume_limit,
+        "output_volume": round(status.output_volume, 2),
+        "sleep_remaining": status.sleep_remaining,
+        "sleep_minutes": status.sleep_minutes,
+        "fade_seconds": status.fade_seconds,
         "provider": content.provider if content else None,
         "artwork_url": f"/artwork/{content.id}" if content and content.artwork_path else None,
         "resume_label": _relative_time(saved.updated_at.timestamp())
