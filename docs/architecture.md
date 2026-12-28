@@ -55,9 +55,10 @@ selection is independently explicit through `FAMILYBOX_AUDIO=fake|mpv`.
 Services never perform platform detection themselves, and a physical
 configuration never silently falls back to fakes.
 
-The Raspberry Pi NFC adapter uses PN532 over SPI0. This is an intentional
-exception to the original I2C preference because the current
-[Adafruit PN532 guide](https://learn.adafruit.com/adafruit-pn532-rfid-nfc?view=all#python-computer-wiring-2986203)
+The Raspberry Pi NFC adapter uses PN532 over SPI0 clock/data with a
+software-controlled chip select on GPIO22. Linux's CE0/CE1 pins remain unwired.
+SPI is an intentional exception to the original I2C preference because the
+current [Adafruit PN532 guide](https://learn.adafruit.com/adafruit-pn532-rfid-nfc?view=all#python-computer-wiring-2986203)
 states that PN532 I2C is unreliable on Raspberry Pi. Controls use GPIO Zero with
 BCM numbering and active-low internal pull-ups, following the
 [GPIO Zero input API](https://gpiozero.readthedocs.io/en/stable/api_input.html).

@@ -50,9 +50,11 @@ class Pn532NfcReader(NfcReader):
                 "PN532 support requires the FamilyBox 'pi' optional dependencies"
             ) from exc
 
-        # SPI0: SCLK GPIO11, MOSI GPIO10, MISO GPIO9, CE0 GPIO8 (board.D8).
+        # Blinka transfers through SPI0's kernel-owned CE0 device while
+        # CircuitPython separately drives the selected GPIO. Keep CE0/CE1
+        # unwired and use GPIO22 as the PN532's software-controlled NSS.
         spi = busio.SPI(board.SCK, board.MOSI, board.MISO)
-        chip_select = digitalio.DigitalInOut(board.D8)
+        chip_select = digitalio.DigitalInOut(board.D22)
         self._resources.extend((chip_select, spi))
         return PN532_SPI(spi, chip_select, debug=debug)
 

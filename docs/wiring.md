@@ -13,12 +13,13 @@ are 3.3 V only. Never connect a 5 V signal to a GPIO pin.
 
 | Function | Module signal | BCM GPIO | Physical pin | Electrical note |
 | --- | --- | ---: | ---: | --- |
-| PN532 power | 3.3V / VCC | — | 17 (3V3) | Use 3.3 V unless the exact module explicitly documents a regulated 5 V input. |
-| PN532 ground | GND | — | 20 (GND) | Common ground. |
+| PN532 power | J3 `VDD5V` | — | 2 (5V) | The delivered ITEAD-style board's regulated 5 V input. |
+| PN532 ground | J3 `GND` | — | 9 (GND) | Common ground. |
 | PN532 SPI data out | MOSI | 10 | 19 | Pi SPI0 MOSI to PN532 MOSI. |
 | PN532 SPI data in | MISO | 9 | 21 | Pi SPI0 MISO to PN532 MISO. |
 | PN532 SPI clock | SCK / SCLK | 11 | 23 | Pi SPI0 SCLK. |
-| PN532 chip select | SSEL / SS / CS | 8 | 24 | Pi SPI0 CE0, active low. |
+| PN532 chip select | NSS | 22 | 15 | Software-controlled active-low chip select. |
+| SPI0 kernel chip enables | Leave disconnected | 8, 7 | 24, 26 | Linux reserves CE0 and CE1. Blinka transfers use CE0. |
 | Amplifier power | VIN | — | 4 (5V) | Pi 5 V rail for the current bench build; use the controller's switched 5 V rail only in a future SHIM build. Budget for amplifier peaks. |
 | Amplifier ground | GND | — | 14 (GND) | Common ground; keep the run short. |
 | Amplifier bit clock | BCLK | 18 | 12 | I2S PCM clock. |
@@ -48,28 +49,56 @@ its default configuration also claims GPIO4. The official overlay documents
 that conflict in the
 [Raspberry Pi firmware reference](https://github.com/raspberrypi/firmware/blob/master/boot/overlays/README#L3126-L3132).
 
+GPIO8 and GPIO7 are also not spare pins while SPI0 is enabled. Blinka transfers
+through `/dev/spidev0.0`, so Linux reserves and toggles CE0 even though the
+CircuitPython bus-device layer separately drives GPIO22 as the PN532's chip
+select. Leave both CE0 and CE1 physically disconnected, as required by
+Adafruit's [Linux SPI wiring guidance](https://learn.adafruit.com/circuitpython-on-raspberrypi-linux/spi-sensors-devices).
+
 ## PN532 connections
 
-Set the module to hardware SPI before applying power. On Adafruit's PN532
-breakout, SPI is `SEL0=OFF`, `SEL1=ON`; other modules, including common PN532
-V3 clones, can use different switch orientation or labels. Follow the manual
-for the board actually purchased. Adafruit's Raspberry Pi wiring is documented
-in its [PN532 guide](https://learn.adafruit.com/adafruit-pn532-rfid-nfc?view=all#python-computer-wiring-2986203).
+The bench reader is an ITEAD-style board. Use the single row of eight pins
+(J3). Starting at the `5V` end, the signals are `VDD5V`, `GND`, `RST`, `IRQ`,
+`NSS`, `MOSI` (marked `MO`), `MISO` (marked `MI`), and `SCK`. With power
+disconnected, set `SET0=L` and `SET1=H` for SPI, as shown in the
+[ITEAD module data sheet](https://www.openimpulse.com/blog/wp-content/uploads/wpsc/downloadables/PN532-NFC-Module-Datasheet.pdf).
+Other PN532 boards can use different voltages, pin orders and switch settings.
 
 ```text
 Raspberry Pi 3 Model A+               PN532 (SPI mode)
-physical 17 / 3V3   ----------------  3.3V / VCC
-physical 20 / GND   ----------------  GND
+physical 2  / 5V    ----------------  J3 VDD5V
+physical 9  / GND   ----------------  J3 GND
 physical 19 / GPIO10 ---------------  MOSI
 physical 21 / GPIO9  ----------------  MISO
 physical 23 / GPIO11 ---------------  SCK / SCLK
-physical 24 / GPIO8  ----------------  SSEL / SS / CS
+physical 15 / GPIO22 ---------------  NSS (software chip select)
+
+physical 24 / GPIO8  ----------------  no connection (Linux CE0)
+physical 26 / GPIO7  ----------------  no connection (Linux CE1)
 ```
 
-Leave PN532 IRQ, RSTPD_N/RESET, and P32/H_Request disconnected for the supported
-SPI adapter unless the exact module's documentation requires otherwise. Do not
-add the I2C SDA/SCL wiring in parallel. SPI and I2C mode are alternatives, not
-two simultaneous connections.
+For the current bench, the T-board pins occupy `d1:d20` and `h1:h20`, with
+`3V3` at `d1` and `5V0` at `h1`. The PN532 J3 adapter tails occupy `a22:a29`,
+with `5V` at `a22` and `SCK` at `a29`. Confirm both orientations before
+using these breadboard holes:
+
+| T-board jumper hole | PN532 jumper hole | Signal |
+| --- | --- | --- |
+| `j1` | `b22` | 5 V to J3 `VDD5V` |
+| `c5` | `b23` | Ground to J3 `GND` |
+| — | `a24` only | J3 `RST`; no jumper |
+| — | `a25` only | J3 `IRQ`; no jumper |
+| `c8` | `b26` | GPIO22 to J3 `NSS` |
+| `c10` | `b27` | GPIO10 to J3 `MOSI` |
+| `c11` | `b28` | GPIO9 to J3 `MISO` |
+| `c12` | `b29` | GPIO11 to J3 `SCK` |
+
+Within each numbered row, holes `a:e` are internally connected, and holes
+`f:j` form a separate connected group. The jumper endpoints above reach the
+T-board pins in column `d` or `h` and the J3 tails in column `a`.
+Leave J3 `RST` and `IRQ` disconnected for the supported SPI adapter. Do
+not add I2C wiring in parallel. SPI and I2C are alternatives, not simultaneous
+connections.
 
 Keep the antenna away from the speaker magnet, amplifier, power converter, and
 large loops of current-carrying wire. Test read range with the intended plastic
@@ -199,7 +228,9 @@ mpv still owns child-facing software volume.
 
 ## First-power checklist
 
-- PN532 is set to SPI, is powered from 3.3 V, and has no 5 V GPIO signal.
+- PN532 is set to SPI, J3 `VDD5V` is powered from 5 V, and no GPIO signal is
+  connected to 5 V.
+- PN532 J3 `NSS` goes only to GPIO22; Linux CE0/CE1 remain disconnected.
 - Amplifier VIN and GND are not reversed.
 - Speaker is at least 4 ohms and is connected only across `SPK+`/`SPK-`.
 - No continuity exists between 5 V and ground.
@@ -212,7 +243,7 @@ mpv still owns child-facing software volume.
 After boot, verify the kernel-visible interfaces before starting the app:
 
 ```sh
-test -e /dev/spidev0.0 && echo "SPI0 CE0 ready"
+test -e /dev/spidev0.0 && echo "SPI0 device ready"
 aplay -l
 sudo dtoverlay -h max98357a
 ```

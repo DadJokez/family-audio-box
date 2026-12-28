@@ -1,5 +1,9 @@
 from __future__ import annotations
 
+import sys
+from types import SimpleNamespace
+from unittest.mock import Mock
+
 import pytest
 
 from familybox.hardware.fake import (
@@ -86,6 +90,44 @@ def test_pn532_adapter_can_be_imported_without_pi_packages_and_normalizes_uid():
         ButtonAction.PLAY_PAUSE: 6,
         ButtonAction.NEXT: 13,
     }
+
+
+def test_pn532_spi_uses_gpio22_as_software_chip_select(monkeypatch):
+    expected_cs_pin = object()
+    sck = object()
+    mosi = object()
+    miso = object()
+    spi_resource = Mock()
+    chip_select_resource = Mock()
+    driver = Mock()
+    spi_factory = Mock(return_value=spi_resource)
+    digital_out_factory = Mock(return_value=chip_select_resource)
+    pn532_factory = Mock(return_value=driver)
+
+    monkeypatch.setitem(
+        sys.modules,
+        "board",
+        SimpleNamespace(SCK=sck, MOSI=mosi, MISO=miso, D22=expected_cs_pin),
+    )
+    monkeypatch.setitem(sys.modules, "busio", SimpleNamespace(SPI=spi_factory))
+    monkeypatch.setitem(
+        sys.modules,
+        "digitalio",
+        SimpleNamespace(DigitalInOut=digital_out_factory),
+    )
+    monkeypatch.setitem(
+        sys.modules,
+        "adafruit_pn532.spi",
+        SimpleNamespace(PN532_SPI=pn532_factory),
+    )
+
+    reader = Pn532NfcReader(debug=True)
+
+    spi_factory.assert_called_once_with(sck, mosi, miso)
+    digital_out_factory.assert_called_once_with(expected_cs_pin)
+    pn532_factory.assert_called_once_with(spi_resource, chip_select_resource, debug=True)
+    driver.SAM_configuration.assert_called_once_with()
+    reader.close()
 
 
 def test_gpio_adapters_use_specified_pins_and_internal_button_pullups():
